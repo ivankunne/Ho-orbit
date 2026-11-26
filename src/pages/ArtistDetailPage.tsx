@@ -13,6 +13,7 @@ import { usePlayer } from '@context/PlayerContext';
 import { useAuth } from '@context/AuthContext';
 import { useToast } from '@components/Toast';
 import { shareContent, buildShareUrl } from '@utils/share';
+import { songSlug } from '@lib/trackLinks';
 import { getWaveform } from '@components/Waveform';
 import { formatPlays } from '@utils/format';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@components/ui/tabs';
@@ -192,6 +193,27 @@ export default function ArtistDetailPage() {
   }));
 
   const allTracks = [...artistPlayerTracks, ...uploadedPlayerTracks];
+
+  // Song links are /artists/<slug>/<song>; the song slug is resolved against
+  // the artist's public songs only, exactly like the song page does. Private
+  // songs and profile-only artists (no artists row, so no slug) get no link.
+  const publicSongs = uploadedTracks.filter(t => !t.is_private);
+  function songPath(track: any): string | null {
+    if (!artist.slug || !track.isUploaded || track.is_private) return null;
+    return `/artists/${artist.slug}/${songSlug(track, publicSongs)}`;
+  }
+
+  async function shareSong(track: any) {
+    const path = songPath(track);
+    if (!path) return;
+    const result = await shareContent({
+      title: track.title,
+      text: `Luister naar "${track.title}" van ${(track.artist || artist.name || '').trim()} op H-Orbit`,
+      url: buildShareUrl(path),
+    });
+    if (result === 'copied') addToast('Link gekopieerd naar klembord', 'success');
+    else if (result === 'error') addToast('Delen mislukt', 'error');
+  }
 
   const tabs = [
     { key: 'nummers', label: 'Nummers' },
@@ -532,6 +554,16 @@ export default function ArtistDetailPage() {
                     >
                       <Heart size={14} fill={liked ? 'currentColor' : 'none'} />
                     </button>
+                    {songPath(track) && (
+                      <button
+                        onClick={e => { e.stopPropagation(); shareSong(track); }}
+                        title="Delen"
+                        aria-label={`${track.title} delen`}
+                        className="p-1 sm:p-1.5 text-slate-600 hover:text-slate-300 transition-colors shrink-0"
+                      >
+                        <Share2 size={14} />
+                      </button>
+                    )}
                     {canManageContent && track.isUploaded && (
                       <div className="flex items-center gap-0.5 sm:gap-1 shrink-0" onClick={e => e.stopPropagation()}>
                         <button
