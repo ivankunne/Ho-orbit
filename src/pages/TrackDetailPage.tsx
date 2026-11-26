@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { useParams, Link } from 'react-router-dom';
+import { useParams, Link, Navigate } from 'react-router-dom';
 import { ChevronLeft, Play, Pause, Heart, Share2, Loader2, Music, Disc3 } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
 import { usePlayer } from '@context/PlayerContext';
@@ -15,6 +15,7 @@ import { getAlbum, type Album } from '@services/albumService';
 import Seo from '@components/Seo';
 import { absoluteUrl, clampDescription } from '@lib/seo';
 import { optimizedImage } from '@lib/image';
+import { fetchArtistSongs, findBySongSlug, resolveTrackPath, songSlug } from '@lib/trackLinks';
 
 interface TrackArtist {
   name: string;
@@ -26,11 +27,82 @@ interface TrackArtist {
  * Openbare pagina voor één nummer — het doel van de deelknop in de speler.
  * Alleen goedgekeurde, openbare nummers; al het andere is "niet gevonden".
  */
-export default function TrackDetailPage() {
+type ArtistRow = { id: number; slug: string | null; name: string; image_url: string | null; profile_id: string | null };
+const ARTIST_COLS = 'id, slug, name, image_url, profile_id';
+
+/** Same lookup order as ArtistDetailPage: slug, then numeric id, then username. */
+async function findArtist(slug: string): Promise<ArtistRow | null> {
+  const bySlug = await supabase.from('artists').select(ARTIST_COLS).eq('slug', slug).maybeSingle();
+  if (bySlug.data) return bySlug.data as ArtistRow;
+  if (/^\d+$/.test(slug)) {
+    const byId = await supabase.from('artists').select(ARTIST_COLS).eq('id', slug).maybeSingle();
+    if (byId.data) return byId.data as ArtistRow;
+  }
+  const { data: profile } = await supabase.from('profiles').select('id').eq('username', slug).maybeSingle();
+  if (!profile) return null;
+  const byProfile = await supabase.from('artists').select(ARTIST_COLS).eq('profile_id', profile.id).maybeSingle();
+  return (byProfile.data as ArtistRow) ?? null;
+}
+
+/** Old share links: /tracks/<id> → the song's /artists/<artist>/<song> page. */
+export function TrackIdRedirect() {
   const { id } = useParams<{ id: string }>();
+  const [target, setTarget] = useState<string | null>(null);
+  const [missing, setMissing] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    (async () => {
+      // tracks.id is a bigint — a non-numeric id would 22P02 instead of miss.
+      if (!id || !/^\d+$/.test(id)) { setMissing(true); return; }
+      const { data } = await supabase
+        .from('tracks')
+        .select('id, title, uploaded_by')
+        .eq('id', id)
+        .eq('upload_status', 'approved')
+        .eq('is_private', false)
+        .maybeSingle();
+      if (!active) return;
+      const path = data ? await resolveTrackPath(data) : null;
+      if (!active) return;
+      // resolveTrackPath falls back to this very URL — don't loop on it.
+      if (path && !path.startsWith('/tracks/')) setTarget(path);
+      else setMissing(true);
+    })();
+    return () => { active = false; };
+  }, [id]);
+
+  if (target) return <Navigate to={target} replace />;
+  if (missing) return <TrackNotFound />;
+  return <PageSpinner />;
+}
+
+function PageSpinner() {
+  return (
+    <div className="flex items-center justify-center min-h-[60vh]">
+      <Loader2 size={28} className="animate-spin text-violet-400" />
+    </div>
+  );
+}
+
+function TrackNotFound() {
+  return (
+    <div className="flex flex-col items-center justify-center min-h-[60vh] text-center px-6">
+      <Seo title="Nummer niet gevonden" noindex />
+      <Music size={32} className="text-slate-600 mb-3" />
+      <p className="text-slate-300 font-medium">Nummer niet gevonden</p>
+      <p className="text-slate-500 text-sm mt-1">Het is misschien verwijderd of nog niet openbaar.</p>
+      <Link to="/" className="text-violet-400 hover:underline text-sm mt-3">Ontdek andere muziek</Link>
+    </div>
+  );
+}
+
+export default function TrackDetailPage() {
+  const { slug, trackSlug } = useParams<{ slug: string; trackSlug: string }>();
   const [track, setTrack] = useState<UploadedTrack | null>(null);
   const [artist, setArtist] = useState<TrackArtist | null>(null);
   const [album, setAlbum] = useState<Album | null>(null);
+  const [canonicalPath, setCanonicalPath] = useState('');
   const [loading, setLoading] = useState(true);
 
   const { playTrack, track: currentTrack, isPlaying, setIsPlaying } = usePlayer();
@@ -45,69 +117,41 @@ export default function TrackDetailPage() {
     setAlbum(null);
 
     (async () => {
-      // tracks.id is a bigint — a non-numeric id would 22P02 instead of miss.
-      if (!id || !/^\d+$/.test(id)) { setLoading(false); return; }
+      if (!slug || !trackSlug) { setLoading(false); return; }
 
-      const { data } = await supabase
-        .from('tracks')
-        .select('*')
-        .eq('id', id)
-        .eq('upload_status', 'approved')
-        .eq('is_private', false)
-        .maybeSingle();
+      // Songs hang off the uploader's profile, not tracks.artist_id (null for uploads).
+      const a = await findArtist(slug);
       if (!active) return;
-      if (!data) { setLoading(false); return; }
+      if (!a?.profile_id) { setLoading(false); return; }
 
-      const t = mapTrack(data);
-      const name = (t.artist || '').trim();
+      const songs = await fetchArtistSongs(a.profile_id);
+      if (!active) return;
+      const row = findBySongSlug(songs, trackSlug);
+      if (!row) { setLoading(false); return; }
 
-      // The artist row is linked by the uploader's profile, not tracks.artist_id
-      // (null for uploads). Fall back to the name, then to the bare name.
-      const [artistRes, albumRow] = await Promise.all([
-        t.uploadedBy
-          ? supabase.from('artists').select('id, slug, name, image_url').eq('profile_id', t.uploadedBy).maybeSingle()
-          : name
-            ? supabase.from('artists').select('id, slug, name, image_url').ilike('name', name).limit(1).maybeSingle()
-            : Promise.resolve({ data: null }),
-        t.albumId ? getAlbum(t.albumId) : Promise.resolve(null),
-      ]);
+      const t = mapTrack(row);
+      const albumRow = t.albumId ? await getAlbum(t.albumId) : null;
       if (!active) return;
 
-      const a = artistRes.data as { id: number; slug: string | null; name: string; image_url: string | null } | null;
+      const artistPath = `/artists/${a.slug || a.id}`;
       setTrack(t);
       setArtist({
-        name: name || a?.name?.trim() || 'Onbekende artiest',
-        path: a ? `/artists/${a.slug || a.id}` : null,
-        image: a?.image_url ?? null,
+        name: (t.artist || '').trim() || a.name.trim() || 'Onbekende artiest',
+        path: artistPath,
+        image: a.image_url,
       });
+      setCanonicalPath(`${artistPath}/${songSlug(row, songs)}`);
       setAlbum(albumRow);
       setLoading(false);
     })();
 
     return () => { active = false; };
-  }, [id]);
+  }, [slug, trackSlug]);
 
-  if (loading) {
-    return (
-      <div className="flex items-center justify-center min-h-[60vh]">
-        <Loader2 size={28} className="animate-spin text-violet-400" />
-      </div>
-    );
-  }
+  if (loading) return <PageSpinner />;
+  if (!track) return <TrackNotFound />;
 
-  if (!track) {
-    return (
-      <div className="flex flex-col items-center justify-center min-h-[60vh] text-center px-6">
-        <Seo title="Nummer niet gevonden" noindex />
-        <Music size={32} className="text-slate-600 mb-3" />
-        <p className="text-slate-300 font-medium">Nummer niet gevonden</p>
-        <p className="text-slate-500 text-sm mt-1">Het is misschien verwijderd of nog niet openbaar.</p>
-        <Link to="/" className="text-violet-400 hover:underline text-sm mt-3">Ontdek andere muziek</Link>
-      </div>
-    );
-  }
-
-  const trackPath = `/tracks/${track.id}`;
+  const trackPath = canonicalPath;
   const artistName = artist?.name ?? track.artist;
   const cover = track.cover || coverPlaceholder(track.title);
   const isCurrent = String(currentTrack?.id) === String(track.id);

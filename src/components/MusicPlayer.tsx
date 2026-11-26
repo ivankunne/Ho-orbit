@@ -13,6 +13,7 @@ import { getWaveform, EqBars } from '@components/Waveform';
 import { useToast } from '@components/Toast';
 import { coverPlaceholder } from '@utils/placeholder';
 import { shareContent, buildShareUrl } from '@utils/share';
+import { resolveTrackPath } from '@lib/trackLinks';
 import { optimizedImage } from '@lib/image';
 
 function formatTime(secs) {
@@ -66,8 +67,21 @@ export default function MusicPlayer({ hidden = false }: { hidden?: boolean }) {
   const progress = duration > 0 ? (currentTime / duration) * 100 : 0;
   const waveformBars = useMemo(() => getWaveform(currentIndex + 1, 60, 'player'), [currentIndex]);
 
-  // Tracks link to their own public page (/tracks/:id). Stations have no
+  // Tracks link to their own page, /artists/<artist>/<song>. Resolving that
+  // needs a query, so it runs when the track changes — iOS only opens the
+  // share sheet straight from the tap, not after an await. Until it resolves,
+  // /tracks/<id> (which redirects to the same page) is used. Stations have no
   // per-station page yet, so those still share the radio listing.
+  const [sharePath, setSharePath] = useState<{ id: unknown; path: string } | null>(null);
+  useEffect(() => {
+    if (!track) return;
+    let active = true;
+    resolveTrackPath(track)
+      .then(path => { if (active) setSharePath({ id: track.id, path }); })
+      .catch(() => { /* keep the /tracks/<id> fallback */ });
+    return () => { active = false; };
+  }, [track?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+
   const shareTrack = useCallback(async () => {
     if (!track) return;
     const artistName = (track.artist || track.artist_name || '').trim();
@@ -76,11 +90,11 @@ export default function MusicPlayer({ hidden = false }: { hidden?: boolean }) {
       text: artistName
         ? `Luister naar "${track.title}" van ${artistName} op H-Orbit`
         : `Luister naar "${track.title}" op H-Orbit`,
-      url: buildShareUrl(`/tracks/${track.id}`),
+      url: buildShareUrl(sharePath?.id === track.id ? sharePath.path : `/tracks/${track.id}`),
     });
     if (result === 'copied') addToast?.('Link gekopieerd naar klembord', 'success');
     else if (result === 'error') addToast?.('Delen mislukt', 'error');
-  }, [track]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [track, sharePath]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const shareStation = useCallback(async () => {
     if (!currentStation) return;

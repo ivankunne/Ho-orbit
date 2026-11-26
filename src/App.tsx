@@ -55,6 +55,7 @@ const ArtistsPage = lazy(() => import('@pages/ArtistsPage'));
 const ArtistDetailPage = lazy(() => import('@pages/ArtistDetailPage'));
 const AlbumDetailPage = lazy(() => import('@pages/AlbumDetailPage'));
 const TrackDetailPage = lazy(() => import('@pages/TrackDetailPage'));
+const TrackIdRedirect = lazy(() => import('@pages/TrackDetailPage').then(m => ({ default: m.TrackIdRedirect })));
 const UploadPage = lazy(() => import('@pages/UploadPage'));
 const TutorialsPage = lazy(() => import('@pages/TutorialsPage'));
 const TutorialDetailPage = lazy(() => import('@pages/TutorialDetailPage'));
@@ -242,7 +243,9 @@ function ProtectedApp() {
               <Route path="/artists" element={<ArtistsPage />} />
               <Route path="/artists/:slug" element={<ArtistDetailPage />} />
               <Route path="/albums/:id" element={<AlbumDetailPage />} />
-              <Route path="/tracks/:id" element={<TrackDetailPage />} />
+              <Route path="/artists/:slug/:trackSlug" element={<TrackDetailPage />} />
+              {/* Oude deellinks (/tracks/<id>) → de nieuwe nummer-URL. */}
+              <Route path="/tracks/:id" element={<TrackIdRedirect />} />
               <Route path="/radio" element={<RadioPage />} />
               <Route path="/zoeken" element={<SearchPage />} />
               <Route path="/podcasts" element={<PodcastsPage />} />

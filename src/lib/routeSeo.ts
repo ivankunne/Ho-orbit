@@ -67,6 +67,15 @@ const ROUTES: [string, RouteSeo][] = [
   }],
 
   /* ── Achter de login ───────────────────────────────────────────────── */
+  ['/artists/:slug/:trackSlug', {
+    title: 'Nummer',
+    description: 'Beluister dit nummer van een Nederlandse artiest op H-orbit.',
+  }],
+  ['/tracks/:id', {
+    title: 'Nummer',
+    description: 'Beluister dit nummer van een Nederlandse artiest op H-orbit.',
+    noindex: true,
+  }],
   ['/artists/:slug', {
     title: 'Artiest',
     description: 'Beluister de muziek van deze Nederlandse artiest op H-orbit.',
@@ -74,10 +83,6 @@ const ROUTES: [string, RouteSeo][] = [
   ['/artists', {
     title: 'Nederlandse artiesten ontdekken',
     description: 'Blader door beginnende en gevestigde Nederlandse artiesten, per genre en per stad. Rondkijken kan zonder account.',
-  }],
-  ['/tracks/:id', {
-    title: 'Nummer',
-    description: 'Beluister dit nummer van een Nederlandse artiest op H-orbit.',
   }],
   ['/albums/:id', {
     title: 'Album',
