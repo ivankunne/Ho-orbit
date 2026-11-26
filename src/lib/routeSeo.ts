@@ -71,11 +71,6 @@ const ROUTES: [string, RouteSeo][] = [
     title: 'Nummer',
     description: 'Beluister dit nummer van een Nederlandse artiest op H-orbit.',
   }],
-  ['/tracks/:id', {
-    title: 'Nummer',
-    description: 'Beluister dit nummer van een Nederlandse artiest op H-orbit.',
-    noindex: true,
-  }],
   ['/artists/:slug', {
     title: 'Artiest',
     description: 'Beluister de muziek van deze Nederlandse artiest op H-orbit.',

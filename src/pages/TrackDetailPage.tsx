@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { useParams, Link, Navigate } from 'react-router-dom';
+import { useParams, Link } from 'react-router-dom';
 import { ChevronLeft, Play, Pause, Heart, Share2, Loader2, Music, Disc3 } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
 import { usePlayer } from '@context/PlayerContext';
@@ -15,7 +15,7 @@ import { getAlbum, type Album } from '@services/albumService';
 import Seo from '@components/Seo';
 import { absoluteUrl, clampDescription } from '@lib/seo';
 import { optimizedImage } from '@lib/image';
-import { fetchArtistSongs, findBySongSlug, resolveTrackPath, songSlug } from '@lib/trackLinks';
+import { fetchArtistSongs, findBySongSlug, songSlug } from '@lib/trackLinks';
 
 interface TrackArtist {
   name: string;
@@ -23,10 +23,6 @@ interface TrackArtist {
   image: string | null;
 }
 
-/**
- * Openbare pagina voor één nummer — het doel van de deelknop in de speler.
- * Alleen goedgekeurde, openbare nummers; al het andere is "niet gevonden".
- */
 type ArtistRow = { id: number; slug: string | null; name: string; image_url: string | null; profile_id: string | null };
 const ARTIST_COLS = 'id, slug, name, image_url, profile_id';
 
@@ -42,39 +38,6 @@ async function findArtist(slug: string): Promise<ArtistRow | null> {
   if (!profile) return null;
   const byProfile = await supabase.from('artists').select(ARTIST_COLS).eq('profile_id', profile.id).maybeSingle();
   return (byProfile.data as ArtistRow) ?? null;
-}
-
-/** Old share links: /tracks/<id> → the song's /artists/<artist>/<song> page. */
-export function TrackIdRedirect() {
-  const { id } = useParams<{ id: string }>();
-  const [target, setTarget] = useState<string | null>(null);
-  const [missing, setMissing] = useState(false);
-
-  useEffect(() => {
-    let active = true;
-    (async () => {
-      // tracks.id is a bigint — a non-numeric id would 22P02 instead of miss.
-      if (!id || !/^\d+$/.test(id)) { setMissing(true); return; }
-      const { data } = await supabase
-        .from('tracks')
-        .select('id, title, uploaded_by')
-        .eq('id', id)
-        .eq('upload_status', 'approved')
-        .eq('is_private', false)
-        .maybeSingle();
-      if (!active) return;
-      const path = data ? await resolveTrackPath(data) : null;
-      if (!active) return;
-      // resolveTrackPath falls back to this very URL — don't loop on it.
-      if (path && !path.startsWith('/tracks/')) setTarget(path);
-      else setMissing(true);
-    })();
-    return () => { active = false; };
-  }, [id]);
-
-  if (target) return <Navigate to={target} replace />;
-  if (missing) return <TrackNotFound />;
-  return <PageSpinner />;
 }
 
 function PageSpinner() {
@@ -97,6 +60,10 @@ function TrackNotFound() {
   );
 }
 
+/**
+ * Openbare pagina voor één nummer — het doel van de deelknop in de speler.
+ * Alleen goedgekeurde, openbare nummers; al het andere is "niet gevonden".
+ */
 export default function TrackDetailPage() {
   const { slug, trackSlug } = useParams<{ slug: string; trackSlug: string }>();
   const [track, setTrack] = useState<UploadedTrack | null>(null);

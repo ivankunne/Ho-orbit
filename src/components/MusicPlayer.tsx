@@ -13,7 +13,7 @@ import { getWaveform, EqBars } from '@components/Waveform';
 import { useToast } from '@components/Toast';
 import { coverPlaceholder } from '@utils/placeholder';
 import { shareContent, buildShareUrl } from '@utils/share';
-import { resolveTrackPath } from '@lib/trackLinks';
+import { guessTrackPath, resolveTrackPath } from '@lib/trackLinks';
 import { optimizedImage } from '@lib/image';
 
 function formatTime(secs) {
@@ -70,15 +70,15 @@ export default function MusicPlayer({ hidden = false }: { hidden?: boolean }) {
   // Tracks link to their own page, /artists/<artist>/<song>. Resolving that
   // needs a query, so it runs when the track changes — iOS only opens the
   // share sheet straight from the tap, not after an await. Until it resolves,
-  // /tracks/<id> (which redirects to the same page) is used. Stations have no
-  // per-station page yet, so those still share the radio listing.
+  // the path is guessed from the artist name. Stations have no per-station
+  // page yet, so those still share the radio listing.
   const [sharePath, setSharePath] = useState<{ id: unknown; path: string } | null>(null);
   useEffect(() => {
     if (!track) return;
     let active = true;
     resolveTrackPath(track)
       .then(path => { if (active) setSharePath({ id: track.id, path }); })
-      .catch(() => { /* keep the /tracks/<id> fallback */ });
+      .catch(() => { /* keep the guessed path */ });
     return () => { active = false; };
   }, [track?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -90,7 +90,7 @@ export default function MusicPlayer({ hidden = false }: { hidden?: boolean }) {
       text: artistName
         ? `Luister naar "${track.title}" van ${artistName} op H-Orbit`
         : `Luister naar "${track.title}" op H-Orbit`,
-      url: buildShareUrl(sharePath?.id === track.id ? sharePath.path : `/tracks/${track.id}`),
+      url: buildShareUrl(sharePath?.id === track.id ? sharePath.path : guessTrackPath(track)),
     });
     if (result === 'copied') addToast?.('Link gekopieerd naar klembord', 'success');
     else if (result === 'error') addToast?.('Delen mislukt', 'error');

@@ -39,18 +39,27 @@ export async function fetchArtistSongs(uploaderId: string) {
   return (data ?? []) as Record<string, unknown>[] as (Record<string, unknown> & TrackRef)[];
 }
 
-/**
- * Canonical page path for a track, e.g. "/artists/tete2tete/beleven".
- * Falls back to "/tracks/<id>" (which redirects) when the artist can't be
- * resolved, so a share link never points at the homepage.
- */
-export async function resolveTrackPath(track: {
+type ShareableTrack = {
   id: string | number;
   title: string;
+  artist?: string | null;
+  artist_name?: string | null;
   uploaded_by?: string | null;
   uploadedBy?: string | number | null;
-}): Promise<string> {
-  const fallback = `/tracks/${track.id}`;
+};
+
+/**
+ * Best guess without a query: artist slugs are toSlug(name), same as the
+ * artists.slug backfill. Used only until resolveTrackPath() has answered.
+ */
+export function guessTrackPath(track: ShareableTrack): string {
+  const artistSlug = toSlug(String(track.artist || track.artist_name || '')) || 'artiest';
+  return `/artists/${artistSlug}/${baseSlug(track)}`;
+}
+
+/** Canonical page path for a track, e.g. "/artists/tete2tete/beleven". */
+export async function resolveTrackPath(track: ShareableTrack): Promise<string> {
+  const fallback = guessTrackPath(track);
   const uploader = String(track.uploaded_by ?? track.uploadedBy ?? '');
   if (!uploader) return fallback;
 
