@@ -75,6 +75,10 @@ const ROUTES: [string, RouteSeo][] = [
     title: 'Nederlandse artiesten ontdekken',
     description: 'Blader door beginnende en gevestigde Nederlandse artiesten, per genre en per stad. Rondkijken kan zonder account.',
   }],
+  ['/tracks/:id', {
+    title: 'Nummer',
+    description: 'Beluister dit nummer van een Nederlandse artiest op H-orbit.',
+  }],
   ['/albums/:id', {
     title: 'Album',
     description: 'Beluister dit album van een Nederlandse artiest op H-orbit.',

@@ -66,15 +66,17 @@ export default function MusicPlayer({ hidden = false }: { hidden?: boolean }) {
   const progress = duration > 0 ? (currentTime / duration) * 100 : 0;
   const waveformBars = useMemo(() => getWaveform(currentIndex + 1, 60, 'player'), [currentIndex]);
 
-  // No dedicated /track/:id or /radio/:id page exists yet, so link to the
-  // closest real page (artist page for a track, the radio listing for a
-  // station) while the share text still names the specific track/show.
+  // Tracks link to their own public page (/tracks/:id). Stations have no
+  // per-station page yet, so those still share the radio listing.
   const shareTrack = useCallback(async () => {
     if (!track) return;
+    const artistName = (track.artist || track.artist_name || '').trim();
     const result = await shareContent({
       title: track.title,
-      text: `Luister naar "${track.title}" van ${track.artist} op H-Orbit`,
-      url: buildShareUrl(track.artistId ? `/artists/${track.artistId}` : '/'),
+      text: artistName
+        ? `Luister naar "${track.title}" van ${artistName} op H-Orbit`
+        : `Luister naar "${track.title}" op H-Orbit`,
+      url: buildShareUrl(`/tracks/${track.id}`),
     });
     if (result === 'copied') addToast?.('Link gekopieerd naar klembord', 'success');
     else if (result === 'error') addToast?.('Delen mislukt', 'error');
