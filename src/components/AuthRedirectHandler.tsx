@@ -3,6 +3,7 @@ import { authRedirect } from '@lib/supabase';
 import { useAuth, CONFIRM_LINK_EXPIRED_MSG } from '@context/AuthContext';
 import { useAuthModal } from '@context/AuthModalContext';
 import { useToast } from '@components/Toast';
+import { reportError } from '@lib/errorReporting';
 
 /**
  * Geeft feedback na het klikken op de bevestigingslink uit de e-mail. Zonder
@@ -28,6 +29,8 @@ export default function AuthRedirectHandler() {
 
     // Foutmelding uit de adresbalk halen, zodat hij niet blijft staan of bij
     // verversen terugkomt.
+    reportError('bevestigingslink', `${authRedirect.code}: ${authRedirect.description}`);
+
     window.history.replaceState(window.history.state, '', window.location.pathname + window.location.search);
 
     if (user) {

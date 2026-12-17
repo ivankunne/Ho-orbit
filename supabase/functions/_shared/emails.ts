@@ -269,3 +269,39 @@ export function launchAnnouncementEmail(opts: {
     }),
   };
 }
+
+
+/** Een gebruiker kreeg een fout in de app → admins. Eén mail per soort fout
+ *  per uur (report-error ontdubbelt). Bevat geen formulierinhoud. */
+export function clientErrorEmail(opts: {
+  source: string;
+  message: string;
+  url: string | null;
+  who: string;            // "@gebruikersnaam" of "een niet-ingelogde bezoeker"
+  device: string;
+  detail: string | null;
+}): { subject: string; html: string } {
+  const row = (label: string, value: string) => `
+    <tr><td style="padding:4px 12px 4px 0;color:rgba(255,255,255,0.45);white-space:nowrap;vertical-align:top;">${label}</td>
+        <td style="padding:4px 0;color:#ffffff;word-break:break-word;">${value}</td></tr>`;
+  return {
+    subject: `Fout op h-orbit (${opts.source}): ${opts.message.slice(0, 80)}`,
+    html: layout({
+      preheader: `${opts.who} kreeg een fout: ${opts.message.slice(0, 120)}`,
+      heading: 'Een gebruiker kreeg een fout',
+      bodyHtml: `
+        <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="font-size:14px;margin:0 0 16px;">
+          ${row('Melding', escapeHtml(opts.message))}
+          ${row('Soort', escapeHtml(opts.source))}
+          ${row('Wie', escapeHtml(opts.who))}
+          ${row('Pagina', escapeHtml(opts.url ?? '—'))}
+          ${row('Apparaat', escapeHtml(opts.device))}
+        </table>
+        ${opts.detail ? `<pre style="margin:0;padding:12px;border-radius:10px;background:rgba(255,255,255,0.05);color:rgba(255,255,255,0.7);font-size:11px;line-height:1.5;white-space:pre-wrap;word-break:break-word;">${escapeHtml(opts.detail.slice(0, 1500))}</pre>` : ''}
+        <p style="margin:16px 0 0;color:rgba(255,255,255,0.45);font-size:13px;">Komt dezelfde fout vaker voor, dan krijg je hier hooguit één mail per uur over. Alle meldingen staan in de tabel <code>client_errors</code>.</p>`,
+      ctaLabel: 'Naar h-orbit',
+      ctaUrl: opts.url && opts.url.startsWith(SITE_URL) ? opts.url : SITE_URL,
+      footerNoteHtml: 'Je ontvangt deze mail omdat je admin bent op h-orbit. Foutmeldingen staan altijd aan.',
+    }),
+  };
+}

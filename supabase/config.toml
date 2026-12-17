@@ -65,3 +65,11 @@ entrypoint = "./functions/announce/index.ts"
 enabled = true
 verify_jwt = false
 entrypoint = "./functions/login-username/index.ts"
+
+# Foutmeldingen uit de app → client_errors + push/e-mail aan admins. Uit:
+# fouten bij aanmelden/inloggen gebeuren juist zonder sessie. De function
+# begrenst zelf per IP en ontdubbelt de waarschuwingen.
+[functions.report-error]
+enabled = true
+verify_jwt = false
+entrypoint = "./functions/report-error/index.ts"

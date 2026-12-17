@@ -1,5 +1,6 @@
 import { createContext, useContext, useState, useCallback } from 'react';
 import { X, CheckCircle2, AlertCircle, Info } from 'lucide-react';
+import { reportErrorToast } from '@lib/errorReporting';
 
 const ToastContext = createContext(null);
 
@@ -18,6 +19,7 @@ export function ToastProvider({ children }) {
 
   const addToast = useCallback((message, type = 'success', duration = 4000) => {
     const id = Date.now() + Math.random();
+    if (type === 'error') reportErrorToast(message);
     setToasts(prev => [...prev, { id, message, type, visible: true }]);
     setTimeout(() => {
       setToasts(prev => prev.filter(t => t.id !== id));

@@ -1,6 +1,7 @@
 import { createContext, useContext, useState, useEffect, type ReactNode } from 'react';
 import { supabase } from '@lib/supabase';
 import { rolesOf, type CreatorRole } from '@lib/roles';
+import { reportError } from '@lib/errorReporting';
 
 const AuthContext = createContext<any>(null);
 
@@ -89,12 +90,26 @@ async function applyPendingSignupProfile(authUser: any, profile: any): Promise<a
 
     const { data, error } = await supabase.from('profiles')
       .update(patch).eq('id', authUser.id).select('*').maybeSingle();
-    if (error || !data) return null; // volgende sessie opnieuw proberen
+    if (error || !data) { // volgende sessie opnieuw proberen
+      reportError('aanmelden: profiel invullen', error?.message || 'geen profielrij bijgewerkt');
+      return null;
+    }
     await supabase.auth.updateUser({ data: { signup_profile: null } }).catch(() => {});
     return data;
   } finally {
     applyingSignupProfile = false;
   }
+}
+
+// Fouten die door de gebruiker zelf komen (verkeerd wachtwoord, al bestaand
+// account, te vaak geprobeerd) zijn geen bug en gaan niet naar de admins.
+const EXPECTED_AUTH_ERROR = /invalid login|invalid credentials|email not confirmed|already registered|already been registered|already confirmed|password|for security purposes|rate limit|invalid format|unable to validate email/i;
+
+/** Vertaalt een auth-fout en meldt hem aan de admins als hij onverwacht is. */
+function authFail(source: string, msg: string): string {
+  if (msg === 'timeout') reportError(source, 'Time-out: server reageerde niet binnen de limiet');
+  else if (msg && !EXPECTED_AUTH_ERROR.test(msg)) reportError(source, msg);
+  return translateError(msg);
 }
 
 function profileCacheKey(userId: string) { return `ho_profile_${userId}`; }
@@ -254,6 +269,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         ]);
         const body = res.data ?? await (res.error as { context?: Response })?.context?.json?.().catch(() => null);
         if (!body?.access_token) {
+          // Geen antwoord van de function = storing, geen verkeerd wachtwoord.
+          if (!body) reportError('inloggen (gebruikersnaam)', res.error?.message || 'login-username gaf geen antwoord');
           setError(body?.error === 'email_not_confirmed'
             ? translateError('Email not confirmed')
             : 'Onjuiste gebruikersnaam of wachtwoord.');
@@ -263,7 +280,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           access_token: body.access_token, refresh_token: body.refresh_token,
         });
         if (sessionError) {
-          setError(translateError(sessionError.message));
+          setError(authFail('inloggen', sessionError.message));
           return false;
         }
         return true;
@@ -274,15 +291,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         new Promise<never>((_, r) => setTimeout(() => r(new Error('timeout')), 15_000)),
       ]);
       if (result.error) {
-        setError(translateError(result.error.message));
+        setError(authFail('inloggen', result.error.message));
         return false;
       }
       return true;
     } catch (e: any) {
       if (e?.message === 'timeout') {
+        authFail('inloggen', 'timeout');
         setError('Verbinding met de server duurt te lang. Controleer je internet of probeer later opnieuw.');
       } else {
-        setError(translateError(e?.message || 'Inloggen mislukt.'));
+        setError(authFail('inloggen', e?.message || 'Inloggen mislukt.'));
       }
       return false;
     }
@@ -311,14 +329,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       authData = result.data;
       authError = result.error;
     } catch (e: any) {
+      const msg = authFail('aanmelden', e?.message || 'Aanmelden mislukt.');
       setError(e?.message === 'timeout'
         ? 'Verbinding met de server duurt te lang. Controleer je internet of probeer later opnieuw.'
-        : translateError(e?.message || 'Aanmelden mislukt.'));
+        : msg);
       return { ok: false };
     }
 
     if (authError) {
-      setError(translateError(authError.message));
+      setError(authFail('aanmelden', authError.message));
       return { ok: false };
     }
 
@@ -359,6 +378,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       // failure instead of silently returning ok:true (this previously masked
       // a schema-drift bug the same way the profiles.booking_info one did).
       if (profileError) {
+        reportError('aanmelden: profiel opslaan', profileError.message);
         setError('Account is aangemaakt, maar het profiel kon niet worden opgeslagen. Probeer opnieuw in te loggen of neem contact op met support.');
         return { ok: false };
       }
@@ -399,10 +419,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     if (!trimmed.includes('@')) return { ok: false, error: 'Vul een geldig e-mailadres in.' };
     try {
       const { error } = await supabase.auth.resend({ type: 'signup', email: trimmed });
-      if (error) return { ok: false, error: translateError(error.message) };
+      if (error) return { ok: false, error: authFail('bevestigingsmail opnieuw', error.message) };
       return { ok: true };
     } catch (e: any) {
-      return { ok: false, error: translateError(e?.message || 'Er ging iets mis.') };
+      return { ok: false, error: authFail('bevestigingsmail opnieuw', e?.message || 'Er ging iets mis.') };
     }
   };
 
@@ -415,10 +435,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       const { error } = await supabase.auth.resetPasswordForEmail(trimmed, {
         redirectTo: `${window.location.origin}/wachtwoord-herstellen`,
       });
-      if (error) return { ok: false, error: translateError(error.message) };
+      if (error) return { ok: false, error: authFail('wachtwoord vergeten', error.message) };
       return { ok: true };
     } catch (e: any) {
-      return { ok: false, error: translateError(e?.message || 'Er ging iets mis.') };
+      return { ok: false, error: authFail('wachtwoord vergeten', e?.message || 'Er ging iets mis.') };
     }
   };
 
@@ -429,10 +449,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
     try {
       const { error } = await supabase.auth.updateUser({ password: newPassword });
-      if (error) return { ok: false, error: translateError(error.message) };
+      if (error) return { ok: false, error: authFail('wachtwoord wijzigen', error.message) };
       return { ok: true };
     } catch (e: any) {
-      return { ok: false, error: translateError(e?.message || 'Er ging iets mis.') };
+      return { ok: false, error: authFail('wachtwoord wijzigen', e?.message || 'Er ging iets mis.') };
     }
   };
 

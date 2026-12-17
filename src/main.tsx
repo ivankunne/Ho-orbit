@@ -3,6 +3,10 @@ import { createRoot } from 'react-dom/client'
 import './index.css'
 import App from './App'
 import { setTheme, getTheme } from '@utils/theme'
+import { installGlobalErrorHandlers } from '@lib/errorReporting'
+
+// Fouten die gebruikers tegenkomen → admins krijgen een melding (report-error).
+installGlobalErrorHandlers();
 
 // Apply saved theme before first render to prevent flash
 setTheme(getTheme());

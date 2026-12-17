@@ -1,5 +1,6 @@
 import { Component, type ReactNode, type ErrorInfo } from 'react';
 import { RefreshCw } from 'lucide-react';
+import { reportError } from '@lib/errorReporting';
 
 interface ErrorBoundaryState {
   hasError: boolean;
@@ -23,6 +24,7 @@ export default class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBo
 
   componentDidCatch(error: Error, info: ErrorInfo) {
     console.error('[ErrorBoundary] Caught error:', error, info);
+    reportError('crash', error, info.componentStack ?? undefined);
   }
 
   handleReset = () => {
