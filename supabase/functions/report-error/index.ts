@@ -13,20 +13,30 @@
 //   - in totaal hooguit 10 waarschuwingen per uur
 //
 // Deploy:  supabase functions deploy report-error --no-verify-jwt
-// Secrets: gebruikt de bestaande RESEND_API_KEY, SITE_URL, VAPID_* en
-//          ADMIN_NOTIFY_EMAILS — niets nieuws nodig.
+// Secrets: RESEND_API_KEY, SITE_URL, VAPID_* (bestaand) en
+//          ERROR_NOTIFY_EMAILS — kommagescheiden; alléén deze adressen krijgen
+//          de foutmails (niet de admin-accounts). Leeg → ADMIN_NOTIFY_EMAILS.
+//          Push gaat wel naar alle admins.
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { corsHeaders } from '../_shared/cors.ts';
 import { sendEmail } from '../_shared/resend.ts';
 import { clientErrorEmail } from '../_shared/emails.ts';
 import { sendPushToUser } from '../_shared/push.ts';
-import { adminEmailRecipients } from '../_shared/adminEmails.ts';
+import { EXTRA_ADMIN_EMAILS, NO_MAILBOX } from '../_shared/adminEmails.ts';
 
 const MAX_PER_IP = 20;            // per 10 minuten
 const ALERT_EVERY_MIN = 60;       // zelfde fout: hooguit één waarschuwing per uur
 const MAX_ALERTS_PER_HOUR = 10;   // alle fouten samen
 const KEEP_DAYS = 90;
+
+const parseEmails = (v: string | undefined) => (v ?? '')
+  .split(',').map((e) => e.trim().toLowerCase())
+  .filter((e) => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e) && !NO_MAILBOX.has(e));
+const ERROR_EMAILS = (() => {
+  const own = parseEmails(Deno.env.get('ERROR_NOTIFY_EMAILS'));
+  return own.length ? own : EXTRA_ADMIN_EMAILS;
+})();
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { ...corsHeaders, 'Content-Type': 'application/json' } });
@@ -129,7 +139,7 @@ Deno.serve(async (req) => {
 
   if (!alert) return json({ ok: true, alerted: false });
 
-  const { data: admins } = await admin.from('profiles').select('id, display_name, username').eq('is_admin', true);
+  const { data: admins } = await admin.from('profiles').select('id').eq('is_admin', true);
   const title = `Fout bij ${who}`;
   const body = message.slice(0, 140);
 
@@ -141,12 +151,9 @@ Deno.serve(async (req) => {
     pushed += res.sent;
   }));
 
-  const recipients = await adminEmailRecipients(
-    admin, (admins ?? []).map((a) => ({ id: a.id as string, name: (a.display_name || a.username || '') as string })),
-  );
   const { subject, html } = clientErrorEmail({ source, message, url, who, device: deviceOf(user_agent), detail });
   let emailed = 0;
-  await Promise.all([...recipients.keys()].map(async (to) => {
+  await Promise.all(ERROR_EMAILS.map(async (to) => {
     const sent = await sendEmail({ to, subject, html });
     if (sent.ok) emailed += 1;
     else console.warn('[report-error] email failed:', sent.error);
