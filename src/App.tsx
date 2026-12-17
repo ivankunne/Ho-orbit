@@ -4,6 +4,7 @@ import { AuthProvider, useAuth } from '@context/AuthContext';
 import { PaywallProvider } from '@context/PaywallContext';
 import { AuthModalProvider } from '@context/AuthModalContext';
 import AuthModal from '@components/AuthModal';
+import AuthRedirectHandler from '@components/AuthRedirectHandler';
 import { UpgradeModalProvider } from '@context/UpgradeModalContext';
 import UpgradeModal from '@components/UpgradeModal';
 import { RadioProvider } from '@context/RadioContext';
@@ -321,6 +322,7 @@ function ProtectedApp() {
       <InstallPrompt />
       <PushPrompt />
       <AuthModal />
+      <AuthRedirectHandler />
       <UpgradeModal />
     </div>
   );

@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef } from 'react';
 import { SELF_SERVICE_ROLES } from '@lib/roles';
 import { X, Music, Eye, EyeOff, ArrowRight, Check, Camera } from 'lucide-react';
-import { useAuth } from '@context/AuthContext';
+import { useAuth, EMAIL_NOT_CONFIRMED_MSG, CONFIRM_LINK_EXPIRED_MSG } from '@context/AuthContext';
 import { useAuthModal } from '@context/AuthModalContext';
 import { supabase } from '@/lib/supabase';
 import UserAvatar from '@components/UserAvatar';
@@ -17,7 +17,8 @@ export function LoginForm({ onSuccess, onSwitch, onQuickSignup }: { onSuccess: (
   const [form, setForm] = useState({ identifier: '', password: '' });
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
-  const [mode, setMode] = useState<'login' | 'forgot'>('login');
+  const [mode, setMode] = useState<'login' | 'forgot' | 'resend'>('login');
+  const canResend = error === EMAIL_NOT_CONFIRMED_MSG || error === CONFIRM_LINK_EXPIRED_MSG;
   const [resetEmail, setResetEmail] = useState('');
   const [resetLoading, setResetLoading] = useState(false);
   const [resetMsg, setResetMsg] = useState('');
@@ -40,6 +41,15 @@ export function LoginForm({ onSuccess, onSwitch, onQuickSignup }: { onSuccess: (
     if (result.ok) setResetSent(true);
     else setResetMsg(result.error || 'Er ging iets mis.');
   };
+
+  if (mode === 'resend') {
+    return (
+      <ResendConfirmation
+        initialEmail={form.identifier.includes('@') ? form.identifier.trim() : ''}
+        onBack={() => { setError(''); setMode('login'); }}
+      />
+    );
+  }
 
   if (mode === 'forgot') {
     return (
@@ -113,6 +123,15 @@ export function LoginForm({ onSuccess, onSwitch, onQuickSignup }: { onSuccess: (
       {error && (
         <div className="bg-red-500/10 border border-red-500/30 text-red-400 text-sm px-4 py-3 rounded-xl mb-4">
           {error}
+          {canResend && (
+            <button
+              type="button"
+              onClick={() => setMode('resend')}
+              className="block mt-2 font-medium text-violet-300 hover:text-violet-200 underline underline-offset-2 transition-colors"
+            >
+              Nieuwe bevestigingslink sturen
+            </button>
+          )}
         </div>
       )}
 
@@ -186,6 +205,110 @@ export function LoginForm({ onSuccess, onSwitch, onQuickSignup }: { onSuccess: (
           Snel account maken
         </button>
       </p>
+    </div>
+  );
+}
+
+// ─── Bevestigingsmail opnieuw sturen ─────────────────────────────────────────
+
+function ResendButton({ email }: { email: string }) {
+  const { resendConfirmation } = useAuth();
+  const [state, setState] = useState<'idle' | 'sending' | 'sent'>('idle');
+  const [msg, setMsg] = useState('');
+
+  const send = async () => {
+    setMsg('');
+    setState('sending');
+    const result = await resendConfirmation(email);
+    if (result.ok) setState('sent');
+    else { setState('idle'); setMsg(result.error || 'Er ging iets mis.'); }
+  };
+
+  return (
+    <div className="mt-5">
+      {state === 'sent' ? (
+        <p className="text-sm text-green-400">Nieuwe link verstuurd. Gebruik de link uit déze mail.</p>
+      ) : (
+        <Button onClick={send} disabled={state === 'sending'} variant="secondary" className="w-full">
+          {state === 'sending'
+            ? <div className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />
+            : 'Bevestigingsmail opnieuw sturen'}
+        </Button>
+      )}
+      {msg && <p className="text-sm text-red-400 mt-2">{msg}</p>}
+    </div>
+  );
+}
+
+function ResendConfirmation({ initialEmail, onBack }: { initialEmail: string; onBack: () => void }) {
+  const { resendConfirmation } = useAuth();
+  const [email, setEmail] = useState(initialEmail);
+  const [loading, setLoading] = useState(false);
+  const [sent, setSent] = useState(false);
+  const [msg, setMsg] = useState('');
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setMsg('');
+    setLoading(true);
+    const result = await resendConfirmation(email);
+    setLoading(false);
+    if (result.ok) setSent(true);
+    else setMsg(result.error || 'Er ging iets mis.');
+  };
+
+  return (
+    <div>
+      <h2 className="text-2xl font-bold text-white mb-1">Nieuwe bevestigingslink</h2>
+      <p className="text-slate-400 text-sm mb-6">
+        Vul het e-mailadres in waarmee je je hebt aangemeld. We sturen je een nieuwe link om je account te activeren.
+      </p>
+
+      {sent ? (
+        <div className="text-center py-2">
+          <div className="w-16 h-16 rounded-full bg-violet-600/20 border border-violet-500/30 flex items-center justify-center mx-auto mb-4">
+            <Check size={28} className="text-violet-400" />
+          </div>
+          <p className="text-slate-300 text-sm leading-relaxed mb-2">
+            Als <span className="text-white font-medium">{email}</span> nog niet bevestigd is, staat er zo een nieuwe link in je inbox.
+          </p>
+          <p className="text-slate-500 text-xs leading-relaxed mb-6">
+            Kijk ook in je spam of ongewenste e-mail, en gebruik de link uit de nieuwste mail.
+          </p>
+          <Button variant="ghost" className="w-full" onClick={onBack}>Terug naar inloggen</Button>
+        </div>
+      ) : (
+        <>
+          {msg && (
+            <div className="bg-red-500/10 border border-red-500/30 text-red-400 text-sm px-4 py-3 rounded-xl mb-4">
+              {msg}
+            </div>
+          )}
+          <form onSubmit={handleSubmit} className="space-y-4">
+            <div>
+              <label className="block text-sm font-medium text-slate-300 mb-2">E-mailadres</label>
+              <Input
+                type="email"
+                value={email}
+                onChange={e => { setEmail(e.target.value); setMsg(''); }}
+                placeholder="jouw@email.nl"
+                autoComplete="email"
+                required
+              />
+            </div>
+            <Button type="submit" disabled={loading || !email} className="w-full mt-1">
+              {loading
+                ? <div className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />
+                : <>Link versturen <ArrowRight size={16} /></>}
+            </Button>
+          </form>
+          <p className="text-center text-sm text-slate-400 mt-5">
+            <button onClick={onBack} className="text-violet-400 hover:text-violet-300 font-medium transition-colors">
+              Terug naar inloggen
+            </button>
+          </p>
+        </>
+      )}
     </div>
   );
 }
@@ -278,7 +401,11 @@ export function SignupForm({ onSuccess, onSwitch, onQuickSignup }: { onSuccess: 
           <span className="text-white font-medium">{form.email}</span>.
           Klik op de link om je account te activeren.
         </p>
-        <Button onClick={onSuccess} variant="ghost" className="mt-6 w-full">Sluiten</Button>
+        <p className="text-slate-500 text-xs leading-relaxed mt-3">
+          Niets ontvangen? Kijk ook in je spam of ongewenste e-mail. Gebruik altijd de nieuwste mail — een nieuwe link maakt de vorige ongeldig.
+        </p>
+        <ResendButton email={form.email} />
+        <Button onClick={onSuccess} variant="ghost" className="mt-3 w-full">Sluiten</Button>
       </div>
     );
   }

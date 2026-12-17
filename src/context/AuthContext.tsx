@@ -49,14 +49,52 @@ function signupRoles(data: { isArtist?: boolean; isPodcaster?: boolean }): Creat
   return [...(data.isArtist ? ['Artiest' as const] : []), ...(data.isPodcaster ? ['Podcast' as const] : [])];
 }
 
+// Getoond in het inlogvenster; LoginForm laat bij deze twee meldingen de knop
+// "nieuwe bevestigingslink" zien.
+export const EMAIL_NOT_CONFIRMED_MSG = 'Je e-mailadres is nog niet bevestigd. Controleer je inbox (en je spam/ongewenste mail).';
+export const CONFIRM_LINK_EXPIRED_MSG = 'Deze bevestigingslink is verlopen of al gebruikt. Probeer gewoon in te loggen — lukt dat niet, vraag dan hieronder een nieuwe link aan.';
+
 function translateError(msg: string): string {
   if (!msg) return 'Er is een fout opgetreden.';
   const lower = msg.toLowerCase();
   if (lower.includes('invalid login') || lower.includes('invalid credentials')) return 'Onjuiste inloggegevens.';
-  if (lower.includes('email not confirmed')) return 'E-mail nog niet bevestigd. Controleer je inbox.';
+  if (lower.includes('email not confirmed')) return EMAIL_NOT_CONFIRMED_MSG;
+  if (lower.includes('for security purposes') || lower.includes('rate limit')) return 'Je hebt net al een e-mail aangevraagd. Wacht een minuut en probeer het opnieuw.';
+  if (lower.includes('already confirmed')) return 'Dit e-mailadres is al bevestigd — je kunt gewoon inloggen.';
+  if (lower.includes('database error saving new user')) return 'Aanmelden is mislukt. Mogelijk is deze gebruikersnaam al in gebruik — probeer een andere.';
   if (lower.includes('user already registered') || lower.includes('already been registered')) return 'Er bestaat al een account met dit e-mailadres.';
   if (lower.includes('password')) return 'Wachtwoord voldoet niet aan de vereisten (minimaal 6 tekens).';
   return msg;
+}
+
+/**
+ * Wat iemand bij het aanmelden koos (rollen, woonplaats) maar nog niet kon
+ * worden opgeslagen omdat er vóór de e-mailbevestiging geen sessie is. Het
+ * staat in user_metadata.signup_profile (server-side, dus ook goed als de link
+ * op een ander apparaat wordt geopend) en wordt bij de eerste echte sessie hier
+ * in het eigen profiel gezet — een gewone update als auth.uid() = id.
+ */
+let applyingSignupProfile = false;
+async function applyPendingSignupProfile(authUser: any, profile: any): Promise<any | null> {
+  const pending = authUser?.user_metadata?.signup_profile;
+  if (!pending || applyingSignupProfile) return null;
+  applyingSignupProfile = true;
+  try {
+    const pendingRoles: CreatorRole[] = Array.isArray(pending.roles) ? pending.roles : [];
+    const currentRoles: string[] = Array.isArray(profile?.roles) ? profile.roles : [];
+    const roles = Array.from(new Set([...currentRoles, ...pendingRoles]));
+    const patch: Record<string, any> = { roles };
+    if (!profile?.location && pending.location) patch.location = pending.location;
+    if (!profile?.role || profile.role === 'Luisteraar') patch.role = roles[0] ?? 'Luisteraar';
+
+    const { data, error } = await supabase.from('profiles')
+      .update(patch).eq('id', authUser.id).select('*').maybeSingle();
+    if (error || !data) return null; // volgende sessie opnieuw proberen
+    await supabase.auth.updateUser({ data: { signup_profile: null } }).catch(() => {});
+    return data;
+  } finally {
+    applyingSignupProfile = false;
+  }
 }
 
 function profileCacheKey(userId: string) { return `ho_profile_${userId}`; }
@@ -110,6 +148,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         return;
       }
       const uid = session.user.id;
+      // Eerste sessie na het bevestigen van het e-mailadres: zet wat bij het
+      // aanmelden gekozen is alsnog in het profiel.
+      const reconcile = (profile: any) => {
+        applyPendingSignupProfile(session.user, profile).then(updated => {
+          if (active && updated) {
+            saveProfileCache(uid, updated);
+            setUser(mapProfile(updated, session.user));
+          }
+        }).catch(() => {});
+      };
       try {
         const result = await Promise.race([
           supabase.from('profiles').select('*').eq('id', uid).single(),
@@ -126,6 +174,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
                 if (active && data) {
                   saveProfileCache(uid, data);
                   setUser(mapProfile(data, session.user));
+                  reconcile(data);
                 }
               })
               .catch(() => {});
@@ -133,6 +182,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             saveProfileCache(uid, result.data);
             setUser(mapProfile(result.data, session.user));
             setLoading(false);
+            reconcile(result.data);
           }
         }
       } catch {
@@ -146,6 +196,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
               if (active && data) {
                 saveProfileCache(uid, data);
                 setUser(mapProfile(data, session.user));
+                reconcile(data);
               }
             })
             .catch(() => {});
@@ -245,7 +296,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         supabase.auth.signUp({
           email: data.email,
           password: data.password,
-          options: { data: { username: data.username, display_name: data.displayName || data.username } },
+          options: {
+            data: {
+              username: data.username,
+              display_name: data.displayName || data.username,
+              // Wordt bij de eerste sessie in het profiel gezet — zie
+              // applyPendingSignupProfile().
+              signup_profile: { location: data.location || null, roles: signupRoles(data) },
+            },
+          },
         }),
         new Promise<never>((_, r) => setTimeout(() => r(new Error('timeout')), 20_000)),
       ]);
@@ -274,12 +333,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       return { ok: false };
     }
 
-    if (authData.user) {
-      // This runs before email confirmation, so there is no session yet —
-      // the write below is unauthenticated. A DB-level policy allows it only
-      // for a still-pristine row matching this exact id (see
-      // fix_profiles_signup_bootstrap_migration.sql); any already-established
-      // profile stays fully locked down regardless.
+    // E-mailbevestiging staat aan: er is nog geen sessie. Het profiel-row
+    // bestaat al (trigger on_auth_user_created); rollen/woonplaats staan in
+    // user_metadata.signup_profile en worden bij de eerste login ingevuld.
+    // Hier NIET anoniem naar profiles schrijven — dat hing af van een broze
+    // RLS-uitzondering en liet nieuwe gebruikers vastlopen op "profiel kon
+    // niet worden opgeslagen", waarna ze opnieuw aanmeldden en daarmee hun
+    // eerste bevestigingslink ongeldig maakten.
+    if (authData.user && authData.session) {
       const { error: profileError } = await supabase.from('profiles').upsert({
         id: authData.user.id,
         username: data.username,
@@ -287,7 +348,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         location: data.location || null,
         roles: signupRoles(data),
         role: signupRoles(data)[0] ?? 'Luisteraar',
-        needs_onboarding: authData.session ? true : false,
+        needs_onboarding: true,
         followers_count: 0,
         following_count: 0,
         verified: false,
@@ -301,11 +362,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         setError('Account is aangemaakt, maar het profiel kon niet worden opgeslagen. Probeer opnieuw in te loggen of neem contact op met support.');
         return { ok: false };
       }
-
-      // Only set onboarding flag when user gets an immediate session (no email confirmation needed)
-      if (authData.session) {
-        sessionStorage.setItem('ho_show_onboarding', 'true');
-      }
+      await supabase.auth.updateUser({ data: { signup_profile: null } }).catch(() => {});
+      sessionStorage.setItem('ho_show_onboarding', 'true');
 
       // Upload avatar if provided and the user has an active session
       if (authData.session && data.avatarFile instanceof File) {
@@ -332,6 +390,20 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     if (user?.id) clearProfileCache(user.id);
     await supabase.auth.signOut();
     setUser(null);
+  };
+
+  // Nieuwe bevestigingsmail — voor wie de eerste link kwijt is, of bij wie die
+  // verlopen/al gebruikt was.
+  const resendConfirmation = async (email: string): Promise<{ ok: boolean; error?: string }> => {
+    const trimmed = email.trim();
+    if (!trimmed.includes('@')) return { ok: false, error: 'Vul een geldig e-mailadres in.' };
+    try {
+      const { error } = await supabase.auth.resend({ type: 'signup', email: trimmed });
+      if (error) return { ok: false, error: translateError(error.message) };
+      return { ok: true };
+    } catch (e: any) {
+      return { ok: false, error: translateError(e?.message || 'Er ging iets mis.') };
+    }
   };
 
   // Send a password-reset email. The link returns the user to /wachtwoord-herstellen
@@ -394,7 +466,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   };
 
   return (
-    <AuthContext.Provider value={{ user, login, logout, signup, error, setError, updateProfile, loading, requestPasswordReset, updatePassword }}>
+    <AuthContext.Provider value={{ user, login, logout, signup, error, setError, updateProfile, loading, requestPasswordReset, resendConfirmation, updatePassword }}>
       {children}
     </AuthContext.Provider>
   );
