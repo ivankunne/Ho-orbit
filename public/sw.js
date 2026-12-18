@@ -2,7 +2,7 @@
    Keep it conservative: only same-origin GET requests are touched so Supabase
    API/auth/storage calls (and any other cross-origin traffic) pass straight through. */
 
-const CACHE = 'horbit-v9';
+const CACHE = 'horbit-v10';
 
 /* Statische, publieke SEO-pagina's (gegenereerd door scripts/generate-seo.mjs)
    zijn echte HTML-documenten, géén SPA-shell. Ze moeten dus nooit als
@@ -59,6 +59,9 @@ self.addEventListener('fetch', (event) => {
   if (request.mode === 'navigate') {
     // Publieke SEO-pagina's: niet aanraken (zie STATIC_PAGES hierboven).
     if (isStaticPage(url.pathname)) return;
+    // Bestanden (/demo/…pdf, /sitemap.xml, …) zijn geen app-pagina: gewoon
+    // naar het netwerk, nooit via de shell-logica hieronder.
+    if (/\.[a-z0-9]{2,5}$/i.test(url.pathname)) return;
 
     event.respondWith(
       (async () => {
@@ -70,7 +73,9 @@ self.addEventListener('fetch', (event) => {
             // de cache, en serveert een koude start daarna die foutpagina in
             // plaats van de app — precies wat er gebeurde toen een verkeerde
             // vercel.json elke diepe link liet mislukken.
-            if (fresh && fresh.ok && fresh.type === 'basic') {
+            // En alleen HTML: anders wordt bv. een PDF de "app".
+            if (fresh && fresh.ok && fresh.type === 'basic'
+                && (fresh.headers.get('content-type') || '').includes('text/html')) {
               cache.put('/index.html', fresh.clone()).catch(() => {});
             }
             return fresh;
