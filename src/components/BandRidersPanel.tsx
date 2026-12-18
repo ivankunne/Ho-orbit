@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef } from 'react';
-import { FileText, Plus, X, Loader2, Trash2, Pencil, Share2, Check, Upload, Link2, Copy, ExternalLink } from 'lucide-react';
+import { FileText, Plus, X, Loader2, Trash2, Pencil, Share2, Check, Upload, Link2, Copy, ExternalLink, RefreshCw } from 'lucide-react';
 import { useToast } from '@components/Toast';
 import EmptyState from '@components/EmptyState';
 import ConfirmDialog from '@components/ConfirmDialog';
@@ -18,6 +18,27 @@ const RIDER_TYPES: { value: RiderType; label: string; plural: string }[] = [
   { value: 'lighting', label: 'Lichtrider', plural: 'Lichtriders' },
   { value: 'other', label: 'Overig document', plural: 'Overige documenten' },
 ];
+
+const MAX_FILE_MB = 20;
+const isPdfFile = (f: { type?: string | null; name: string }) => f.type === 'application/pdf' || /\.pdf$/i.test(f.name);
+const isPdfRow = (f: BandRiderFile) => f.file_type === 'application/pdf' || /\.pdf$/i.test(f.file_name);
+
+/** Rider-type raden uit de bestandsnaam ("Hospitality rider 2026.pdf" → hospitality). */
+function guessType(name: string): RiderType {
+  const n = name.toLowerCase();
+  if (/hosp|catering|kleedkamer|dressing/.test(n)) return 'hospitality';
+  if (/stage ?plot|stageplot|podium|plot/.test(n)) return 'stage_plot';
+  if (/input|patch|kanalen|channel/.test(n)) return 'input_list';
+  if (/licht|light/.test(n)) return 'lighting';
+  if (/tech|rider|backline|sound|geluid/.test(n)) return 'technical';
+  return 'other';
+}
+
+/** "tech_rider-2026_v2.pdf" → "Tech rider 2026 v2" */
+function titleFromFileName(name: string): string {
+  const base = name.replace(/\.[a-z0-9]{2,5}$/i, '').replace(/[_-]+/g, ' ').replace(/\s+/g, ' ').trim();
+  return base ? base.charAt(0).toUpperCase() + base.slice(1) : 'Rider';
+}
 
 interface Props {
   bandId: string;
@@ -38,6 +59,9 @@ export default function BandRidersPanel({ bandId, bandName, isAdmin, userId }: P
   const [uploadingId, setUploadingId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const fileInputRefs = useRef<Record<string, HTMLInputElement | null>>({});
+  const replaceInputRefs = useRef<Record<string, HTMLInputElement | null>>({});
+  const newUploadRef = useRef<HTMLInputElement>(null);
+  const [pendingFile, setPendingFile] = useState<File | null>(null);
   const [bandToken, setBandToken] = useState<string | null>(null);
   const [bandLinkCopied, setBandLinkCopied] = useState(false);
   const [editingLink, setEditingLink] = useState(false);
@@ -108,13 +132,41 @@ export default function BandRidersPanel({ bandId, bandName, isAdmin, userId }: P
     });
   }
 
+  function checkFile(file: File): boolean {
+    if (file.size > MAX_FILE_MB * 1024 * 1024) {
+      addToast(`Dit bestand is groter dan ${MAX_FILE_MB} MB. Verklein het of sla het op als kleinere PDF.`, 'info', 6000);
+      return false;
+    }
+    if (!isPdfFile(file) && !(file.type || '').startsWith('image/')) {
+      addToast('Upload een PDF of een foto. Een Word-bestand? Sla het eerst op als PDF.', 'info', 6000);
+      return false;
+    }
+    return true;
+  }
+
+  // Eén stap: bestand kiezen → type en titel zijn al ingevuld → opslaan.
+  function pickNewRider(file: File) {
+    if (!checkFile(file)) return;
+    setEditingId(null);
+    setPendingFile(file);
+    setForm({ type: guessType(file.name), title: titleFromFileName(file.name), description: '' });
+    setShowModal(true);
+  }
+
+  function closeModal() {
+    setShowModal(false);
+    setPendingFile(null);
+  }
+
   function openCreate() {
+    setPendingFile(null);
     setEditingId(null);
     setForm({ type: 'technical', title: '', description: '' });
     setShowModal(true);
   }
 
   function openEdit(r: BandRider) {
+    setPendingFile(null);
     setEditingId(r.id);
     setForm({ type: r.type, title: r.title, description: r.description || '' });
     setShowModal(true);
@@ -132,13 +184,25 @@ export default function BandRidersPanel({ bandId, bandName, isAdmin, userId }: P
       addToast('Rider bijgewerkt', 'success');
     } else {
       const rider = await createRider(bandId, form.type, form.title.trim(), form.description.trim(), userId);
+      if (!rider) { setSaving(false); addToast('Aanmaken mislukt', 'error'); return; }
+      let riderFiles: BandRiderFile[] = [];
+      if (pendingFile) {
+        const uploaded = await uploadRiderFile(pendingFile, rider.id, userId);
+        if (!uploaded) {
+          // Geen halve rider zonder bestand achterlaten.
+          await deleteRider(rider.id);
+          setSaving(false);
+          addToast('Uploaden mislukt. Probeer het opnieuw.', 'error');
+          return;
+        }
+        riderFiles = [uploaded];
+      }
       setSaving(false);
-      if (!rider) { addToast('Aanmaken mislukt', 'error'); return; }
       setRiders(prev => [...prev, rider]);
-      setFiles(prev => ({ ...prev, [rider.id]: [] }));
-      addToast('Rider aangemaakt', 'success');
+      setFiles(prev => ({ ...prev, [rider.id]: riderFiles }));
+      addToast(pendingFile ? 'Rider staat online — hij zit in je deel-link' : 'Rider aangemaakt', 'success');
     }
-    setShowModal(false);
+    closeModal();
   }
 
   function handleDelete(riderId: string) {
@@ -155,12 +219,28 @@ export default function BandRidersPanel({ bandId, bandName, isAdmin, userId }: P
   }
 
   async function handleUpload(riderId: string, file: File) {
-    if (!userId) return;
+    if (!userId || !checkFile(file)) return;
     setUploadingId(riderId);
     const uploaded = await uploadRiderFile(file, riderId, userId);
     setUploadingId(null);
     if (!uploaded) { addToast('Uploaden mislukt', 'error'); return; }
     setFiles(prev => ({ ...prev, [riderId]: [...(prev[riderId] ?? []), uploaded] }));
+  }
+
+  // Nieuwe versie: nieuw bestand erin, het oude van dezelfde soort (PDF of
+  // afbeelding) eruit. De deel-link blijft gewoon hetzelfde.
+  async function handleReplace(riderId: string, file: File) {
+    if (!userId || !checkFile(file)) return;
+    setUploadingId(riderId);
+    const uploaded = await uploadRiderFile(file, riderId, userId);
+    if (!uploaded) { setUploadingId(null); addToast('Uploaden mislukt', 'error'); return; }
+    const newIsPdf = isPdfFile(file);
+    const old = (files[riderId] ?? []).filter(f => isPdfRow(f) === newIsPdf);
+    await Promise.all(old.map(f => deleteRiderFile(f.id, f.file_url)));
+    await updateRider(riderId, {}); // updated_at bijwerken
+    setUploadingId(null);
+    setFiles(prev => ({ ...prev, [riderId]: [...(prev[riderId] ?? []).filter(f => !old.some(o => o.id === f.id)), uploaded] }));
+    addToast('Nieuwe versie staat online — je link blijft hetzelfde', 'success', 5000);
   }
 
   async function handleDeleteFile(riderId: string, file: BandRiderFile) {
@@ -185,9 +265,18 @@ export default function BandRidersPanel({ bandId, bandName, isAdmin, userId }: P
           <p className="text-sm text-slate-500 mt-0.5">Technische en hospitality-informatie voor organisatoren</p>
         </div>
         {isAdmin && (
-          <button onClick={openCreate} className="flex items-center gap-2 bg-violet-600 hover:bg-violet-500 text-white font-semibold px-4 py-2 rounded-xl transition-colors text-sm">
-            <Plus size={15} /> Rider
-          </button>
+          <div className="flex items-center gap-2 shrink-0">
+            <button onClick={openCreate} title="Rider zonder bestand (alleen tekst)"
+              className="p-2 rounded-xl border border-white/10 text-slate-400 hover:text-white hover:border-white/20 transition-colors">
+              <Plus size={15} />
+            </button>
+            <button onClick={() => newUploadRef.current?.click()}
+              className="flex items-center gap-2 bg-violet-600 hover:bg-violet-500 text-white font-semibold px-4 py-2 rounded-xl transition-colors text-sm">
+              <Upload size={15} /> Rider uploaden
+            </button>
+            <input ref={newUploadRef} type="file" accept=".pdf,application/pdf,image/*" className="hidden"
+              onChange={e => { const f = e.target.files?.[0]; if (f) pickNewRider(f); e.target.value = ''; }} />
+          </div>
         )}
       </div>
 
@@ -253,8 +342,8 @@ export default function BandRidersPanel({ bandId, bandName, isAdmin, userId }: P
       {riders.length === 0 ? (
         <EmptyState
           title="Nog geen riders"
-          subtitle={isAdmin ? 'Voeg een technical rider, stage plot of ander document toe.' : 'Er zijn nog geen riders toegevoegd.'}
-          action={isAdmin ? { label: 'Rider toevoegen', onClick: openCreate } : undefined}
+          subtitle={isAdmin ? 'Upload je bestaande rider (PDF of foto). Festivals lezen hem daarna direct via je h-orbit-link.' : 'Er zijn nog geen riders toegevoegd.'}
+          action={isAdmin ? { label: 'Rider uploaden', onClick: () => newUploadRef.current?.click() } : undefined}
         />
       ) : (
         <div className="space-y-6">
@@ -300,9 +389,23 @@ export default function BandRidersPanel({ bandId, bandName, isAdmin, userId }: P
                           </button>
                           <input
                             ref={el => { fileInputRefs.current[r.id] = el; }}
-                            type="file" accept=".pdf,image/*" className="hidden"
+                            type="file" accept=".pdf,application/pdf,image/*" className="hidden"
                             onChange={e => { const f = e.target.files?.[0]; if (f) handleUpload(r.id, f); e.target.value = ''; }}
                           />
+                          {(files[r.id] ?? []).length > 0 && (
+                            <>
+                              <button onClick={() => replaceInputRefs.current[r.id]?.click()} disabled={uploadingId === r.id}
+                                title="Vervang het bestand door een nieuwere versie — de link blijft hetzelfde"
+                                className="flex items-center gap-1.5 text-xs text-slate-300 hover:text-white border border-white/10 hover:border-white/20 rounded-lg px-2.5 py-1.5 transition-colors disabled:opacity-50">
+                                <RefreshCw size={12} /> Nieuwe versie
+                              </button>
+                              <input
+                                ref={el => { replaceInputRefs.current[r.id] = el; }}
+                                type="file" accept=".pdf,application/pdf,image/*" className="hidden"
+                                onChange={e => { const f = e.target.files?.[0]; if (f) handleReplace(r.id, f); e.target.value = ''; }}
+                              />
+                            </>
+                          )}
                         </>
                       )}
                     </div>
@@ -316,13 +419,22 @@ export default function BandRidersPanel({ bandId, bandName, isAdmin, userId }: P
       )}
 
       {showModal && (
-        <div className="fixed inset-0 z-[90] flex items-end sm:items-center justify-center sm:p-4 bg-black/70 backdrop-blur-sm" onClick={() => setShowModal(false)}>
+        <div className="fixed inset-0 z-[90] flex items-end sm:items-center justify-center sm:p-4 bg-black/70 backdrop-blur-sm" onClick={closeModal}>
           <div className="bg-[#1e1a30] border border-white/10 rounded-t-2xl sm:rounded-2xl p-6 w-full sm:max-w-md shadow-2xl max-h-[90dvh] overflow-y-auto" onClick={e => e.stopPropagation()}>
             <div className="flex items-center justify-between mb-5">
-              <h2 className="text-base font-semibold text-white">{editingId ? 'Rider bewerken' : 'Rider toevoegen'}</h2>
-              <button onClick={() => setShowModal(false)} className="text-slate-400 hover:text-white p-1 rounded-lg hover:bg-white/8 transition-colors"><X size={16} /></button>
+              <h2 className="text-base font-semibold text-white">{editingId ? 'Rider bewerken' : pendingFile ? 'Rider uploaden' : 'Rider toevoegen'}</h2>
+              <button onClick={closeModal} className="text-slate-400 hover:text-white p-1 rounded-lg hover:bg-white/8 transition-colors"><X size={16} /></button>
             </div>
             <div className="space-y-4">
+              {pendingFile && (
+                <div className="flex items-center gap-2.5 bg-violet-600/10 border border-violet-500/25 rounded-xl px-3 py-2.5">
+                  <FileText size={16} className="text-violet-400 shrink-0" />
+                  <div className="min-w-0 flex-1">
+                    <p className="text-sm text-white truncate">{pendingFile.name}</p>
+                    <p className="text-[11px] text-slate-500">{(pendingFile.size / (1024 * 1024)).toFixed(1)} MB · controleer type en titel</p>
+                  </div>
+                </div>
+              )}
               <div>
                 <label className="block text-xs font-medium text-slate-400 mb-1.5">Type</label>
                 <div className="grid grid-cols-2 gap-1.5">
@@ -341,16 +453,16 @@ export default function BandRidersPanel({ bandId, bandName, isAdmin, userId }: P
                   className="w-full bg-white/5 border border-white/10 rounded-xl px-4 py-2.5 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-violet-500/50 transition-colors" />
               </div>
               <div>
-                <label className="block text-xs font-medium text-slate-400 mb-1.5">Beschrijving</label>
+                <label className="block text-xs font-medium text-slate-400 mb-1.5">{pendingFile ? 'Korte toelichting (optioneel)' : 'Beschrijving'}</label>
                 <textarea value={form.description} onChange={e => setForm(f => ({ ...f, description: e.target.value }))} rows={3} placeholder="Optioneel…"
                   className="w-full bg-white/5 border border-white/10 rounded-xl px-4 py-2.5 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-violet-500/50 transition-colors resize-none" />
               </div>
             </div>
             <div className="flex gap-3 mt-6">
-              <button onClick={() => setShowModal(false)} className="flex-1 px-4 py-2.5 rounded-xl border border-white/10 text-slate-300 hover:text-white hover:border-white/20 transition-colors text-sm">Annuleren</button>
+              <button onClick={closeModal} className="flex-1 px-4 py-2.5 rounded-xl border border-white/10 text-slate-300 hover:text-white hover:border-white/20 transition-colors text-sm">Annuleren</button>
               <button onClick={handleSave} disabled={saving || !form.title.trim()}
                 className="flex-1 flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-violet-600 hover:bg-violet-500 text-white font-semibold transition-colors disabled:opacity-50 text-sm">
-                {saving ? <Loader2 size={14} className="animate-spin" /> : <Plus size={14} />} Opslaan
+                {saving ? <Loader2 size={14} className="animate-spin" /> : pendingFile ? <Upload size={14} /> : <Plus size={14} />} {pendingFile ? (saving ? 'Uploaden…' : 'Uploaden') : 'Opslaan'}
               </button>
             </div>
           </div>

@@ -1,9 +1,14 @@
-import { useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { Loader2, FileText, Download, AlertCircle, Printer } from 'lucide-react';
 import { getPublicRider, getPublicBandRiders, type PublicRider } from '@services/riderService';
 import { avatarPlaceholder } from '@utils/placeholder';
 import { optimizedImage } from '@lib/image';
+
+// pdf.js alleen laden als er echt een PDF op de pagina staat.
+const PdfPages = lazy(() => import('@components/PdfPages'));
+const isPdf = (f: { file_type: string | null; file_name: string }) =>
+  f.file_type === 'application/pdf' || /\.pdf$/i.test(f.file_name);
 
 const RIDER_TYPE_LABELS: Record<string, string> = {
   technical: 'Technical Rider',
@@ -40,6 +45,17 @@ function RiderSection({ rider, showType }: { rider: Rider; showType: boolean }) 
         <div className="space-y-3">
           {rider.files.map(f => {
             const isImage = (f.file_type ?? '').startsWith('image/');
+            if (isPdf(f)) {
+              return (
+                <Suspense key={f.id} fallback={
+                  <div className="aspect-[1/1.414] w-full rounded-xl border border-white/10 bg-white/5 flex items-center justify-center">
+                    <Loader2 size={22} className="animate-spin text-violet-400" />
+                  </div>
+                }>
+                  <PdfPages url={f.file_url} fileName={f.file_name} />
+                </Suspense>
+              );
+            }
             if (isImage) {
               return (
                 <a key={f.id} href={f.file_url} target="_blank" rel="noopener noreferrer" className="block">
@@ -155,7 +171,17 @@ export default function PublicRiderPage({ scope = 'rider' }: { scope?: 'rider' |
               {scope === 'band' ? 'Riders' : RIDER_TYPE_LABELS[data.riders[0]?.type] ?? 'Document'}
             </p>
           </div>
-          <button onClick={() => window.print()}
+          <button onClick={async () => {
+              // PDF-pagina's worden pas getekend als ze in beeld komen — voor
+              // het printen eerst allemaal.
+              if (data.riders.some(r => r.files.some(isPdf))) {
+                try {
+                  const { renderAllPdfPages } = await import('@components/PdfPages');
+                  await renderAllPdfPages();
+                } catch { /* toch printen */ }
+              }
+              window.print();
+            }}
             className="no-print ml-auto shrink-0 flex items-center gap-1.5 text-xs text-slate-400 hover:text-white border border-white/10 hover:border-white/20 rounded-lg px-3 py-1.5 transition-colors">
             <Printer size={13} /> Printen
           </button>
