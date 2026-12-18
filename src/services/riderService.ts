@@ -157,10 +157,25 @@ export async function getBandRiderShareToken(bandId: string): Promise<string | n
   return data as string;
 }
 
-export async function regenerateBandRiderShareToken(bandId: string): Promise<string | null> {
-  const { data, error } = await supabase.rpc('regenerate_band_rider_share_token', { p_band_id: bandId });
+/** Nieuwe link, optioneel met een eigen naam ("de-voorbeeldband" → …/riders/de-voorbeeldband-k7m3qx). */
+export async function regenerateBandRiderShareToken(bandId: string, name?: string): Promise<string | null> {
+  const { data, error } = await supabase.rpc('regenerate_band_rider_share_token', { p_band_id: bandId, p_name: name ?? null });
   if (error || !data) return null;
   return data as string;
+}
+
+/** Zelfde regels als rider_share_slug() in de database — alleen voor de voorvertoning. */
+export function riderShareSlug(name: string): string {
+  const from = 'àáâãäåèéêëìíîïòóôõöùúûüýÿñçø', to = 'aaaaaaeeeeiiiiooooouuuuyynco';
+  const s = [...name.toLowerCase()].map(c => { const i = from.indexOf(c); return i >= 0 ? to[i] : c; }).join('')
+    .replace(/[^a-z0-9]+/g, '-').slice(0, 40).replace(/^-+|-+$/g, '');
+  return s || 'band';
+}
+
+/** Het naamdeel van een link: "de-voorbeeldband-k7m3qx" → "de-voorbeeldband". */
+export function riderShareNamePart(token: string): string | null {
+  const m = token.match(/^(.+)-[a-z0-9]{6}$/);
+  return m && !/^[0-9a-f]{32}$/.test(token) ? m[1] : null;
 }
 
 export const bandRidersShareUrl = (token: string) => `${window.location.origin}/riders/${token}`;

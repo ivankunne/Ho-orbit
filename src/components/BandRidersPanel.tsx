@@ -7,7 +7,7 @@ import {
   type BandRider, type BandRiderFile, type RiderType,
   getBandRiders, createRider, updateRider, deleteRider, regenerateRiderShareToken,
   getRiderFiles, uploadRiderFile, deleteRiderFile,
-  getBandRiderShareToken, regenerateBandRiderShareToken, bandRidersShareUrl,
+  getBandRiderShareToken, regenerateBandRiderShareToken, bandRidersShareUrl, riderShareSlug, riderShareNamePart,
 } from '@services/riderService';
 
 const RIDER_TYPES: { value: RiderType; label: string; plural: string }[] = [
@@ -21,11 +21,12 @@ const RIDER_TYPES: { value: RiderType; label: string; plural: string }[] = [
 
 interface Props {
   bandId: string;
+  bandName: string;
   isAdmin: boolean;
   userId?: string;
 }
 
-export default function BandRidersPanel({ bandId, isAdmin, userId }: Props) {
+export default function BandRidersPanel({ bandId, bandName, isAdmin, userId }: Props) {
   const addToast = useToast();
   const [riders, setRiders] = useState<BandRider[]>([]);
   const [files, setFiles] = useState<Record<string, BandRiderFile[]>>({});
@@ -40,6 +41,8 @@ export default function BandRidersPanel({ bandId, isAdmin, userId }: Props) {
   const fileInputRefs = useRef<Record<string, HTMLInputElement | null>>({});
   const [bandToken, setBandToken] = useState<string | null>(null);
   const [bandLinkCopied, setBandLinkCopied] = useState(false);
+  const [editingLink, setEditingLink] = useState(false);
+  const [linkName, setLinkName] = useState('');
   const [confirmDialog, setConfirmDialog] = useState<{
     title: string; description: string; confirmLabel?: string; destructive?: boolean; onConfirm: () => void | Promise<void>;
   } | null>(null);
@@ -81,20 +84,27 @@ export default function BandRidersPanel({ bandId, isAdmin, userId }: Props) {
 
   async function shareBandLink() {
     try {
-      await navigator.share({ title: 'Riders', text: 'Onze riders:', url: bandShareUrl });
+      await navigator.share({ title: `${bandName} — riders`, text: `De riders van ${bandName}:`, url: bandShareUrl });
     } catch { /* geannuleerd */ }
   }
 
-  function handleRegenerateBandToken() {
+  function startEditLink() {
+    setLinkName((bandToken && riderShareNamePart(bandToken)) || riderShareSlug(bandName));
+    setEditingLink(true);
+  }
+
+  function saveLink() {
+    const slug = riderShareSlug(linkName);
     setConfirmDialog({
-      title: 'Riders-link vernieuwen',
-      description: 'Nieuwe link maken? De oude link werkt daarna niet meer — ook niet bij festivals die hem al hebben.',
-      confirmLabel: 'Vernieuwen', destructive: false,
+      title: 'Link aanpassen',
+      description: `Je link wordt h-orbit.nl/riders/${slug}-…… (met een nieuwe code). De huidige link werkt daarna niet meer — ook niet bij festivals die hem al hebben.`,
+      confirmLabel: 'Aanpassen', destructive: false,
       onConfirm: async () => {
-        const token = await regenerateBandRiderShareToken(bandId);
-        if (!token) { addToast('Vernieuwen mislukt', 'error'); return; }
+        const token = await regenerateBandRiderShareToken(bandId, slug);
+        if (!token) { addToast('Link aanpassen mislukt', 'error'); return; }
         setBandToken(token);
-        addToast('Nieuwe link gemaakt', 'success');
+        setEditingLink(false);
+        addToast('Nieuwe link klaar — stuur hem opnieuw naar festivals die de oude hadden', 'success', 6000);
       },
     });
   }
@@ -227,9 +237,37 @@ export default function BandRidersPanel({ bandId, isAdmin, userId }: Props) {
               <ExternalLink size={13} /> Bekijk zoals een festival
             </a>
           </div>
-          <button onClick={handleRegenerateBandToken} className="text-[11px] text-slate-500 hover:text-amber-400 transition-colors mt-3">
-            Link vernieuwen (oude link stopt met werken)
-          </button>
+          {editingLink ? (
+            <div className="mt-4 pt-4 border-t border-white/10">
+              <label htmlFor="rider-link-name" className="block text-xs font-medium text-slate-300 mb-1.5">Naam in de link</label>
+              <input id="rider-link-name" type="text" value={linkName} maxLength={60}
+                onChange={e => setLinkName(e.target.value)} autoCapitalize="none" autoCorrect="off" spellCheck={false}
+                className="w-full bg-white/5 border border-white/10 rounded-xl px-3 py-2.5 text-sm text-white focus:outline-none focus:border-violet-500/50 transition-colors" />
+              <p className="text-[11px] text-slate-500 mt-1.5 break-all">
+                h-orbit.nl/riders/<span className="text-slate-300">{riderShareSlug(linkName)}</span>-<span className="text-slate-600">code</span>
+              </p>
+              <p className="text-[11px] text-slate-500 mt-1 leading-relaxed">
+                De korte code erachter zorgt dat niemand jullie riders kan vinden door de naam te raden. De huidige link stopt met werken.
+              </p>
+              <div className="flex gap-2 mt-3">
+                <button onClick={saveLink}
+                  className="bg-violet-600 hover:bg-violet-500 text-white font-semibold text-xs px-3.5 py-2 rounded-lg transition-colors">
+                  Opslaan
+                </button>
+                <button onClick={() => setEditingLink(false)}
+                  className="border border-white/10 hover:border-white/20 text-slate-300 hover:text-white text-xs px-3.5 py-2 rounded-lg transition-colors">
+                  Annuleren
+                </button>
+              </div>
+            </div>
+          ) : (
+            <p className="text-[11px] text-slate-500 mt-3 leading-relaxed">
+              Deze link blijft altijd hetzelfde, ook als je riders aanpast — festivals kunnen hem bewaren.{' '}
+              <button onClick={startEditLink} className="text-violet-400 hover:text-violet-300 underline underline-offset-2 transition-colors">
+                Link aanpassen
+              </button>
+            </p>
+          )}
         </div>
       )}
 

@@ -2093,7 +2093,7 @@ export default function BandSpaceDetailPage() {
 
         {/* ── RIDERS VIEW ──────────────────────────────────────────────────────── */}
         {activeView === 'riders' && (
-          <BandRidersPanel bandId={band.id} isAdmin={isAdmin} userId={user?.id} />
+          <BandRidersPanel bandId={band.id} bandName={band.name} isAdmin={isAdmin} userId={user?.id} />
         )}
 
         {/* ── RECORDINGS VIEW ─────────────────────────────────────────────────── */}
