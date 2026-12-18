@@ -19,6 +19,7 @@ import { Tabs, TabsList, TabsTrigger, TabsContent } from '@components/ui/tabs';
 import { notifyBandMention } from '@services/emailService';
 import BandPushBanner from '@components/BandPushBanner';
 import BandRidersPanel from '@components/BandRidersPanel';
+import RiderShareQuick from '@components/RiderShareQuick';
 import BandRehearsalsPanel from '@components/BandRehearsalsPanel';
 import ConfirmDialog from '@components/ConfirmDialog';
 import { avatarPlaceholder, coverPlaceholder } from '@utils/placeholder';
@@ -1560,6 +1561,28 @@ export default function BandSpaceDetailPage() {
                 </div>
               </div>
             </div>
+
+            {/* ── Snelkoppelingen (mobiel) ─────────────────────────────────────
+                Op mobiel zitten Kalender/Projecten/Riders/Opnames anders alleen
+                achter het ☰-menu — bands konden bv. de riders niet vinden. */}
+            {isMember && (
+              <div className="lg:hidden border-b border-white/8 px-4 py-4">
+                <div className="grid grid-cols-4 gap-2">
+                  {([
+                    { view: 'calendar', icon: Calendar, label: 'Kalender' },
+                    { view: 'projects', icon: FolderKanban, label: 'Projecten' },
+                    { view: 'riders', icon: FileIcon, label: 'Riders' },
+                    { view: 'recordings', icon: Mic2, label: 'Opnames' },
+                  ] as { view: ActiveView; icon: typeof Calendar; label: string }[]).map(({ view, icon: Icon, label }) => (
+                    <button key={view} onClick={() => setActiveView(view)}
+                      className="flex flex-col items-center gap-1.5 py-3 rounded-2xl bg-white/4 hover:bg-white/7 border border-white/8 active:scale-[0.97] transition-all">
+                      <Icon size={18} className="text-violet-400" />
+                      <span className="text-[11px] font-medium text-slate-300">{label}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
 
             {/* ── Orbit Channel Tiles ──────────────────────────────────────── */}
             {isMember && (
@@ -3254,7 +3277,7 @@ export default function BandSpaceDetailPage() {
         <div className="fixed inset-0 z-[90] flex items-end sm:items-center justify-center sm:p-4 bg-black/70 backdrop-blur-sm" onClick={() => setShowShareModal(false)}>
           <div className="bg-[#1e1a30] border border-white/10 rounded-t-2xl sm:rounded-2xl p-6 w-full sm:max-w-sm shadow-2xl" onClick={e => e.stopPropagation()}>
             <div className="flex items-center justify-between mb-5">
-              <h2 className="text-base font-semibold text-white">Band delen</h2>
+              <h2 className="text-base font-semibold text-white">Delen</h2>
               <button onClick={() => setShowShareModal(false)} className="text-slate-400 hover:text-white p-1 rounded-lg hover:bg-white/8 transition-colors"><X size={16} /></button>
             </div>
 
@@ -3276,6 +3299,12 @@ export default function BandSpaceDetailPage() {
                 </div>
               </div>
             </div>
+
+            {/* Riders delen — hier zoeken bands als eerste (deelknop in de kopbalk). */}
+            {isAdmin && (
+              <RiderShareQuick bandId={band.id} bandName={band.name}
+                onManage={() => { setShowShareModal(false); setActiveView('riders'); }} />
+            )}
 
             {/* Invite (owner/admin only) — members can't self-serve invites anymore */}
             {isAdmin && (
