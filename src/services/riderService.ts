@@ -134,3 +134,33 @@ export async function getPublicRider(token: string): Promise<PublicRider | null>
   if (error || !data) return null;
   return data as PublicRider;
 }
+
+// ── Eén deel-link voor alle riders van een band (/riders/:token) ──────────────
+// Zie band_rider_share_migration.sql.
+
+export interface PublicBandRiders {
+  band_name: string;
+  band_image_url: string | null;
+  riders: Omit<PublicRider, 'band_name' | 'band_image_url'>[];
+}
+
+export async function getPublicBandRiders(token: string): Promise<PublicBandRiders | null> {
+  const { data, error } = await supabase.rpc('get_public_band_riders', { p_token: token });
+  if (error || !data) return null;
+  return data as PublicBandRiders;
+}
+
+/** Token van de band-link; wordt bij de eerste keer aangemaakt. Alleen owner/admin. */
+export async function getBandRiderShareToken(bandId: string): Promise<string | null> {
+  const { data, error } = await supabase.rpc('get_band_rider_share_token', { p_band_id: bandId });
+  if (error || !data) return null;
+  return data as string;
+}
+
+export async function regenerateBandRiderShareToken(bandId: string): Promise<string | null> {
+  const { data, error } = await supabase.rpc('regenerate_band_rider_share_token', { p_band_id: bandId });
+  if (error || !data) return null;
+  return data as string;
+}
+
+export const bandRidersShareUrl = (token: string) => `${window.location.origin}/riders/${token}`;

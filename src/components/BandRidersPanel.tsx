@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef } from 'react';
-import { FileText, Plus, X, Loader2, Trash2, Pencil, Share2, Check, Upload } from 'lucide-react';
+import { FileText, Plus, X, Loader2, Trash2, Pencil, Share2, Check, Upload, Link2, Copy, ExternalLink } from 'lucide-react';
 import { useToast } from '@components/Toast';
 import EmptyState from '@components/EmptyState';
 import ConfirmDialog from '@components/ConfirmDialog';
@@ -7,6 +7,7 @@ import {
   type BandRider, type BandRiderFile, type RiderType,
   getBandRiders, createRider, updateRider, deleteRider, regenerateRiderShareToken,
   getRiderFiles, uploadRiderFile, deleteRiderFile,
+  getBandRiderShareToken, regenerateBandRiderShareToken, bandRidersShareUrl,
 } from '@services/riderService';
 
 const RIDER_TYPES: { value: RiderType; label: string; plural: string }[] = [
@@ -37,6 +38,8 @@ export default function BandRidersPanel({ bandId, isAdmin, userId }: Props) {
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const fileInputRefs = useRef<Record<string, HTMLInputElement | null>>({});
+  const [bandToken, setBandToken] = useState<string | null>(null);
+  const [bandLinkCopied, setBandLinkCopied] = useState(false);
   const [confirmDialog, setConfirmDialog] = useState<{
     title: string; description: string; confirmLabel?: string; destructive?: boolean; onConfirm: () => void | Promise<void>;
   } | null>(null);
@@ -54,6 +57,47 @@ export default function BandRidersPanel({ bandId, isAdmin, userId }: Props) {
     });
     return () => { cancelled = true; };
   }, [bandId]);
+
+  // Eén link voor alle riders (alleen owner/admin mag hem zien).
+  useEffect(() => {
+    if (!isAdmin) return;
+    let cancelled = false;
+    getBandRiderShareToken(bandId).then(t => { if (!cancelled) setBandToken(t); });
+    return () => { cancelled = true; };
+  }, [bandId, isAdmin]);
+
+  const bandShareUrl = bandToken ? bandRidersShareUrl(bandToken) : '';
+  const canNativeShare = typeof navigator !== 'undefined' && typeof navigator.share === 'function';
+
+  async function copyBandLink() {
+    try {
+      await navigator.clipboard.writeText(bandShareUrl);
+      setBandLinkCopied(true);
+      setTimeout(() => setBandLinkCopied(false), 2000);
+    } catch {
+      addToast('Kopiëren lukte niet — houd de link ingedrukt om hem te kopiëren.', 'info');
+    }
+  }
+
+  async function shareBandLink() {
+    try {
+      await navigator.share({ title: 'Riders', text: 'Onze riders:', url: bandShareUrl });
+    } catch { /* geannuleerd */ }
+  }
+
+  function handleRegenerateBandToken() {
+    setConfirmDialog({
+      title: 'Riders-link vernieuwen',
+      description: 'Nieuwe link maken? De oude link werkt daarna niet meer — ook niet bij festivals die hem al hebben.',
+      confirmLabel: 'Vernieuwen', destructive: false,
+      onConfirm: async () => {
+        const token = await regenerateBandRiderShareToken(bandId);
+        if (!token) { addToast('Vernieuwen mislukt', 'error'); return; }
+        setBandToken(token);
+        addToast('Nieuwe link gemaakt', 'success');
+      },
+    });
+  }
 
   function openCreate() {
     setEditingId(null);
@@ -158,6 +202,37 @@ export default function BandRidersPanel({ bandId, isAdmin, userId }: Props) {
         )}
       </div>
 
+      {isAdmin && bandToken && riders.length > 0 && (
+        <div className="bg-violet-600/10 border border-violet-500/25 rounded-2xl p-4 mb-6">
+          <p className="font-semibold text-white flex items-center gap-2 text-sm"><Link2 size={15} className="text-violet-400" /> Deel je riders</p>
+          <p className="text-xs text-slate-400 mt-1 leading-relaxed">
+            Eén link voor festivals en organisatoren. Ze zien alleen jullie riders en bestanden — geen account nodig, verder niets van de band.
+          </p>
+          <div className="mt-3 bg-black/25 border border-white/10 rounded-xl px-3 py-2 text-xs text-slate-300 font-mono truncate select-all">
+            {bandShareUrl.replace(/^https?:\/\//, '')}
+          </div>
+          <div className="flex flex-wrap gap-2 mt-3">
+            <button onClick={copyBandLink}
+              className="flex items-center gap-1.5 bg-violet-600 hover:bg-violet-500 text-white font-semibold text-xs px-3.5 py-2 rounded-lg transition-colors">
+              {bandLinkCopied ? <><Check size={13} /> Gekopieerd</> : <><Copy size={13} /> Kopieer link</>}
+            </button>
+            {canNativeShare && (
+              <button onClick={shareBandLink}
+                className="flex items-center gap-1.5 bg-white/10 hover:bg-white/15 text-white text-xs px-3.5 py-2 rounded-lg transition-colors">
+                <Share2 size={13} /> Delen
+              </button>
+            )}
+            <a href={bandShareUrl} target="_blank" rel="noopener noreferrer"
+              className="flex items-center gap-1.5 border border-white/10 hover:border-white/20 text-slate-300 hover:text-white text-xs px-3.5 py-2 rounded-lg transition-colors">
+              <ExternalLink size={13} /> Bekijk zoals een festival
+            </a>
+          </div>
+          <button onClick={handleRegenerateBandToken} className="text-[11px] text-slate-500 hover:text-amber-400 transition-colors mt-3">
+            Link vernieuwen (oude link stopt met werken)
+          </button>
+        </div>
+      )}
+
       {riders.length === 0 ? (
         <EmptyState
           title="Nog geen riders"
@@ -181,7 +256,7 @@ export default function BandRidersPanel({ bandId, isAdmin, userId }: Props) {
                       </div>
                       {isAdmin && (
                         <div className="flex items-center gap-0.5 shrink-0">
-                          <button onClick={() => handleCopyShareLink(r)} title="Kopieer deel-link" className="p-1.5 text-slate-500 hover:text-violet-400 hover:bg-violet-500/10 rounded-lg transition-colors">
+                          <button onClick={() => handleCopyShareLink(r)} title="Link naar alleen deze rider kopiëren" className="p-1.5 text-slate-500 hover:text-violet-400 hover:bg-violet-500/10 rounded-lg transition-colors">
                             {copiedId === r.id ? <Check size={14} className="text-emerald-400" /> : <Share2 size={14} />}
                           </button>
                           <button onClick={() => openEdit(r)} title="Bewerken" className="p-1.5 text-slate-500 hover:text-white hover:bg-white/8 rounded-lg transition-colors"><Pencil size={14} /></button>

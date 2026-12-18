@@ -206,7 +206,9 @@ function ProtectedApp() {
   const isWorkspace = !!useMatch('/bandspace/:id');
   // Public rider share page: same "no login, no app chrome" treatment as the
   // invite landing page — external, logged-out visitors land here directly.
-  const isRiderShare = !!useMatch('/rider/:token');
+  const matchRider = useMatch('/rider/:token');
+  const matchBandRiders = useMatch('/riders/:token');
+  const isRiderShare = !!(matchRider || matchBandRiders);
 
   if (user?.needsOnboarding && sessionStorage.getItem('ho_show_onboarding') === 'true') {
     return (
@@ -277,6 +279,7 @@ function ProtectedApp() {
               <Route path="/wachtwoord-herstellen" element={<ResetPasswordPage />} />
               <Route path="/bandspace/join/:token" element={<JoinBandPage />} />
               <Route path="/rider/:token" element={<PublicRiderPage />} />
+              <Route path="/riders/:token" element={<PublicRiderPage scope="band" />} />
               <Route path="/privacy"     element={<PrivacyPage />} />
               <Route path="/voorwaarden" element={<TermsPage />} />
               <Route path="/cookies"     element={<CookiesPage />} />
@@ -319,8 +322,9 @@ function ProtectedApp() {
 
       <KeyboardShortcutsModal open={showShortcuts} onOpenChange={setShowShortcuts} />
       <InviteResumer />
-      <InstallPrompt />
-      <PushPrompt />
+      {/* Een festival dat een rider-link opent, krijgt niets van de app te zien. */}
+      {!isRiderShare && <InstallPrompt />}
+      {!isRiderShare && <PushPrompt />}
       <AuthModal />
       <AuthRedirectHandler />
       <UpgradeModal />
