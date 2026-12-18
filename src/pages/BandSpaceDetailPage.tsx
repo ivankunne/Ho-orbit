@@ -20,6 +20,7 @@ import { notifyBandMention } from '@services/emailService';
 import BandPushBanner from '@components/BandPushBanner';
 import BandRidersPanel from '@components/BandRidersPanel';
 import RiderShareQuick from '@components/RiderShareQuick';
+import { getBandRiders, getBandRiderShareToken, bandRidersShareUrl, type RiderType } from '@services/riderService';
 import BandRehearsalsPanel from '@components/BandRehearsalsPanel';
 import ConfirmDialog from '@components/ConfirmDialog';
 import { avatarPlaceholder, coverPlaceholder } from '@utils/placeholder';
@@ -70,6 +71,14 @@ const CHANNELS = [
   { key: 'media'      as ChannelKey, label: 'Media',         icon: Video,     color: 'text-emerald-400', bg: 'bg-emerald-500/20', accent: 'bg-emerald-500', border: 'border-emerald-500/30' },
   { key: 'collabs'    as ChannelKey, label: 'Samenwerkingen', icon: Handshake, color: 'text-teal-400',   bg: 'bg-teal-500/20',    accent: 'bg-teal-500',    border: 'border-teal-500/30'    },
 ] as const;
+
+// Riders staan als eigen blok tussen de kanalen (geen chat, maar wel de plek
+// waar bands hun riders beheren en met festivals delen).
+const RIDERS_TILE = { label: 'Riders', icon: FileIcon, color: 'text-orange-400', bg: 'bg-orange-500/20', border: 'border-orange-500/30' };
+const RIDER_TYPE_SHORT: Record<RiderType, string> = {
+  technical: 'technisch', stage_plot: 'stageplot', input_list: 'inputlijst',
+  lighting: 'licht', hospitality: 'hospitality', other: 'overig',
+};
 
 // Radius (px) of the desktop orbit ring on which the channel bubbles sit.
 const ORBIT_RADIUS = 170;
@@ -1254,6 +1263,40 @@ export default function BandSpaceDetailPage() {
     }
   }
 
+  // ── Riders-blok op Home: wat er is + (voor admins) de deel-link ────────────
+  const [riderSummary, setRiderSummary] = useState<{ types: RiderType[]; url: string | null } | null>(null);
+  useEffect(() => {
+    if (!isMember || !id || activeView !== 'home') return;
+    let cancelled = false;
+    Promise.all([getBandRiders(id), isAdmin ? getBandRiderShareToken(id) : Promise.resolve(null)])
+      .then(([riders, token]) => {
+        if (cancelled) return;
+        setRiderSummary({ types: riders.map(r => r.type), url: token ? bandRidersShareUrl(token) : null });
+      });
+    return () => { cancelled = true; };
+  }, [isMember, isAdmin, id, activeView]);
+
+  async function shareRiders(e: React.MouseEvent) {
+    e.stopPropagation();
+    const url = riderSummary?.url;
+    if (!url || !band) return;
+    if (typeof navigator.share === 'function') {
+      try { await navigator.share({ title: `${band.name} — riders`, text: `De riders van ${band.name}:`, url }); } catch { /* geannuleerd */ }
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(url);
+      addToast('Rider-link gekopieerd — plak hem in je mail of bericht', 'success');
+    } catch {
+      setActiveView('riders');
+    }
+  }
+
+  const riderTileText = !riderSummary ? 'Laden…'
+    : riderSummary.types.length === 0 ? (isAdmin ? 'Voeg je technische rider, stageplot of hospitality toe' : 'Nog geen riders')
+    : `${riderSummary.types.length} ${riderSummary.types.length === 1 ? 'rider' : 'riders'} · ${[...new Set(riderSummary.types)].map(t => RIDER_TYPE_SHORT[t]).join(', ')}`;
+  const canShareRiders = isAdmin && !!riderSummary?.url && (riderSummary?.types.length ?? 0) > 0;
+
   // ── Load pending invites when the share modal opens (owner/admin only) ────
   useEffect(() => {
     if (!showShareModal || !isAdmin || !id) return;
@@ -1562,28 +1605,6 @@ export default function BandSpaceDetailPage() {
               </div>
             </div>
 
-            {/* ── Snelkoppelingen (mobiel) ─────────────────────────────────────
-                Op mobiel zitten Kalender/Projecten/Riders/Opnames anders alleen
-                achter het ☰-menu — bands konden bv. de riders niet vinden. */}
-            {isMember && (
-              <div className="lg:hidden border-b border-white/8 px-4 py-4">
-                <div className="grid grid-cols-4 gap-2">
-                  {([
-                    { view: 'calendar', icon: Calendar, label: 'Kalender' },
-                    { view: 'projects', icon: FolderKanban, label: 'Projecten' },
-                    { view: 'riders', icon: FileIcon, label: 'Riders' },
-                    { view: 'recordings', icon: Mic2, label: 'Opnames' },
-                  ] as { view: ActiveView; icon: typeof Calendar; label: string }[]).map(({ view, icon: Icon, label }) => (
-                    <button key={view} onClick={() => setActiveView(view)}
-                      className="flex flex-col items-center gap-1.5 py-3 rounded-2xl bg-white/4 hover:bg-white/7 border border-white/8 active:scale-[0.97] transition-all">
-                      <Icon size={18} className="text-violet-400" />
-                      <span className="text-[11px] font-medium text-slate-300">{label}</span>
-                    </button>
-                  ))}
-                </div>
-              </div>
-            )}
-
             {/* ── Orbit Channel Tiles ──────────────────────────────────────── */}
             {isMember && (
               <div className="border-b border-white/8 bg-black/15">
@@ -1630,6 +1651,26 @@ export default function BandSpaceDetailPage() {
                         </button>
                       );
                     })}
+
+                    {/* Riders: bekijken, bewerken en in één tik delen */}
+                    <div role="button" tabIndex={0} onClick={() => setActiveView('riders')}
+                      onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setActiveView('riders'); } }}
+                      className="col-span-2 sm:col-span-3 flex items-center gap-3 p-3.5 rounded-2xl bg-white/4 hover:bg-white/7 border border-white/8 hover:border-white/15 active:scale-[0.99] transition-all text-left cursor-pointer">
+                      <div className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${RIDERS_TILE.bg}`}>
+                        <RIDERS_TILE.icon size={16} className={RIDERS_TILE.color} />
+                      </div>
+                      <div className="flex-1 min-w-0">
+                        <p className="text-[13px] font-semibold text-white leading-tight">Riders</p>
+                        <p className="text-[11px] text-slate-500 truncate mt-0.5">{riderTileText}</p>
+                      </div>
+                      {canShareRiders && (
+                        <button onClick={shareRiders}
+                          className="shrink-0 flex items-center gap-1.5 bg-violet-600 hover:bg-violet-500 text-white text-xs font-semibold px-3 py-2 rounded-lg transition-colors">
+                          <Share2 size={13} /> Delen
+                        </button>
+                      )}
+                      {!canShareRiders && <ChevronRight size={16} className="text-slate-600 shrink-0" />}
+                    </div>
                   </div>
                 </div>
 
@@ -1657,7 +1698,7 @@ export default function BandSpaceDetailPage() {
                       const Icon = ch.icon;
                       const preview = channelPreviews[ch.key];
                       const mentions = mentionCounts[ch.key] ?? 0;
-                      const angle = (-90 + i * (360 / CHANNELS.length)) * (Math.PI / 180);
+                      const angle = (-90 + i * (360 / (CHANNELS.length + 1))) * (Math.PI / 180);
                       const x = Math.cos(angle) * ORBIT_RADIUS;
                       const y = Math.sin(angle) * ORBIT_RADIUS;
                       return (
@@ -1679,6 +1720,31 @@ export default function BandSpaceDetailPage() {
                         </button>
                       );
                     })}
+
+                    {/* Riders als laatste bubbel in de baan */}
+                    {(() => {
+                      const angle = (-90 + CHANNELS.length * (360 / (CHANNELS.length + 1))) * (Math.PI / 180);
+                      const x = Math.cos(angle) * ORBIT_RADIUS;
+                      const y = Math.sin(angle) * ORBIT_RADIUS;
+                      return (
+                        <div className="absolute flex flex-col items-center gap-2"
+                          style={{ left: `calc(50% + ${x}px)`, top: `calc(50% + ${y}px)`, transform: 'translate(-50%, -50%)' }}>
+                          <button onClick={() => setActiveView('riders')} title="Riders bekijken en bewerken"
+                            className="flex flex-col items-center gap-2 group focus:outline-none">
+                            <div className={`w-16 h-16 rounded-full flex items-center justify-center ${RIDERS_TILE.bg} border ${RIDERS_TILE.border} shadow-lg group-hover:scale-110 group-active:scale-95 group-focus-visible:ring-2 group-focus-visible:ring-white/40 transition-transform`}>
+                              <RIDERS_TILE.icon size={24} className={RIDERS_TILE.color} />
+                            </div>
+                            <span className="text-xs font-semibold text-slate-300 group-hover:text-white transition-colors whitespace-nowrap">Riders</span>
+                          </button>
+                          {canShareRiders && (
+                            <button onClick={shareRiders} title="Rider-link kopiëren"
+                              className="flex items-center gap-1 text-[11px] font-semibold text-violet-300 hover:text-white bg-violet-600/20 hover:bg-violet-600/40 border border-violet-500/30 px-2 py-0.5 rounded-full transition-colors">
+                              <Share2 size={10} /> Delen
+                            </button>
+                          )}
+                        </div>
+                      );
+                    })()}
                   </div>
                 </div>
               </div>

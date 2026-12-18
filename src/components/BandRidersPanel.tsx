@@ -5,7 +5,7 @@ import EmptyState from '@components/EmptyState';
 import ConfirmDialog from '@components/ConfirmDialog';
 import {
   type BandRider, type BandRiderFile, type RiderType,
-  getBandRiders, createRider, updateRider, deleteRider, regenerateRiderShareToken,
+  getBandRiders, createRider, updateRider, deleteRider,
   getRiderFiles, uploadRiderFile, deleteRiderFile,
   getBandRiderShareToken, regenerateBandRiderShareToken, bandRidersShareUrl, riderShareSlug, riderShareNamePart,
 } from '@services/riderService';
@@ -36,7 +36,6 @@ export default function BandRidersPanel({ bandId, bandName, isAdmin, userId }: P
   const [form, setForm] = useState({ type: 'technical' as RiderType, title: '', description: '' });
   const [saving, setSaving] = useState(false);
   const [uploadingId, setUploadingId] = useState<string | null>(null);
-  const [copiedId, setCopiedId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const fileInputRefs = useRef<Record<string, HTMLInputElement | null>>({});
   const [bandToken, setBandToken] = useState<string | null>(null);
@@ -170,26 +169,6 @@ export default function BandRidersPanel({ bandId, bandName, isAdmin, userId }: P
     setFiles(prev => ({ ...prev, [riderId]: (prev[riderId] ?? []).filter(f => f.id !== file.id) }));
   }
 
-  async function handleCopyShareLink(rider: BandRider) {
-    const url = `${window.location.origin}/rider/${rider.share_token}`;
-    await navigator.clipboard.writeText(url);
-    setCopiedId(rider.id);
-    setTimeout(() => setCopiedId(null), 2000);
-  }
-
-  function handleRegenerateToken(riderId: string) {
-    setConfirmDialog({
-      title: 'Deel-link vernieuwen', description: 'Nieuwe deel-link genereren? De oude link werkt daarna niet meer.',
-      confirmLabel: 'Vernieuwen', destructive: false,
-      onConfirm: async () => {
-        const token = await regenerateRiderShareToken(riderId);
-        if (!token) { addToast('Vernieuwen mislukt', 'error'); return; }
-        setRiders(prev => prev.map(r => r.id === riderId ? { ...r, share_token: token } : r));
-        addToast('Nieuwe deel-link gegenereerd', 'success');
-      },
-    });
-  }
-
   const grouped = RIDER_TYPES
     .map(t => ({ ...t, riders: riders.filter(r => r.type === t.value) }))
     .filter(g => g.riders.length > 0);
@@ -294,9 +273,6 @@ export default function BandRidersPanel({ bandId, bandName, isAdmin, userId }: P
                       </div>
                       {isAdmin && (
                         <div className="flex items-center gap-0.5 shrink-0">
-                          <button onClick={() => handleCopyShareLink(r)} title="Link naar alleen deze rider kopiëren" className="p-1.5 text-slate-500 hover:text-violet-400 hover:bg-violet-500/10 rounded-lg transition-colors">
-                            {copiedId === r.id ? <Check size={14} className="text-emerald-400" /> : <Share2 size={14} />}
-                          </button>
                           <button onClick={() => openEdit(r)} title="Bewerken" className="p-1.5 text-slate-500 hover:text-white hover:bg-white/8 rounded-lg transition-colors"><Pencil size={14} /></button>
                           <button onClick={() => handleDelete(r.id)} disabled={deletingId === r.id} title="Verwijderen" className="p-1.5 text-slate-500 hover:text-red-400 hover:bg-red-500/10 rounded-lg transition-colors disabled:opacity-50">
                             {deletingId === r.id ? <Loader2 size={14} className="animate-spin" /> : <Trash2 size={14} />}
@@ -331,11 +307,6 @@ export default function BandRidersPanel({ bandId, bandName, isAdmin, userId }: P
                       )}
                     </div>
 
-                    {isAdmin && (
-                      <button onClick={() => handleRegenerateToken(r.id)} className="text-[11px] text-slate-600 hover:text-amber-400 transition-colors mt-3">
-                        Deel-link vernieuwen (oude link stopt met werken)
-                      </button>
-                    )}
                   </div>
                 ))}
               </div>
