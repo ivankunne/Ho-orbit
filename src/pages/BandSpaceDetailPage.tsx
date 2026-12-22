@@ -19,7 +19,6 @@ import { Tabs, TabsList, TabsTrigger, TabsContent } from '@components/ui/tabs';
 import { notifyBandMention } from '@services/emailService';
 import BandPushBanner from '@components/BandPushBanner';
 import BandRidersPanel from '@components/BandRidersPanel';
-import RiderShareQuick from '@components/RiderShareQuick';
 import { getBandRiders, getBandRiderShareToken, bandRidersShareUrl, type RiderType } from '@services/riderService';
 import BandRehearsalsPanel from '@components/BandRehearsalsPanel';
 import ConfirmDialog from '@components/ConfirmDialog';
@@ -1666,7 +1665,7 @@ export default function BandSpaceDetailPage() {
                       {canShareRiders && (
                         <button onClick={shareRiders}
                           className="shrink-0 flex items-center gap-1.5 bg-violet-600 hover:bg-violet-500 text-white text-xs font-semibold px-3 py-2 rounded-lg transition-colors">
-                          <Share2 size={13} /> Delen
+                          <Share2 size={13} /> Rider delen
                         </button>
                       )}
                       {!canShareRiders && <ChevronRight size={16} className="text-slate-600 shrink-0" />}
@@ -1739,7 +1738,7 @@ export default function BandSpaceDetailPage() {
                           {canShareRiders && (
                             <button onClick={shareRiders} title="Rider-link kopiëren"
                               className="flex items-center gap-1 text-[11px] font-semibold text-violet-300 hover:text-white bg-violet-600/20 hover:bg-violet-600/40 border border-violet-500/30 px-2 py-0.5 rounded-full transition-colors">
-                              <Share2 size={10} /> Delen
+                              <Share2 size={10} /> Rider delen
                             </button>
                           )}
                         </div>
@@ -3343,7 +3342,7 @@ export default function BandSpaceDetailPage() {
         <div className="fixed inset-0 z-[90] flex items-end sm:items-center justify-center sm:p-4 bg-black/70 backdrop-blur-sm" onClick={() => setShowShareModal(false)}>
           <div className="bg-[#1e1a30] border border-white/10 rounded-t-2xl sm:rounded-2xl p-6 w-full sm:max-w-sm shadow-2xl" onClick={e => e.stopPropagation()}>
             <div className="flex items-center justify-between mb-5">
-              <h2 className="text-base font-semibold text-white">Delen</h2>
+              <h2 className="text-base font-semibold text-white">Band delen</h2>
               <button onClick={() => setShowShareModal(false)} className="text-slate-400 hover:text-white p-1 rounded-lg hover:bg-white/8 transition-colors"><X size={16} /></button>
             </div>
 
@@ -3365,12 +3364,6 @@ export default function BandSpaceDetailPage() {
                 </div>
               </div>
             </div>
-
-            {/* Riders delen — hier zoeken bands als eerste (deelknop in de kopbalk). */}
-            {isAdmin && (
-              <RiderShareQuick bandId={band.id} bandName={band.name}
-                onManage={() => { setShowShareModal(false); setActiveView('riders'); }} />
-            )}
 
             {/* Invite (owner/admin only) — members can't self-serve invites anymore */}
             {isAdmin && (

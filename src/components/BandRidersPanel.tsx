@@ -297,7 +297,7 @@ export default function BandRidersPanel({ bandId, bandName, isAdmin, userId }: P
             {canNativeShare && (
               <button onClick={shareBandLink}
                 className="flex items-center gap-1.5 bg-white/10 hover:bg-white/15 text-white text-xs px-3.5 py-2 rounded-lg transition-colors">
-                <Share2 size={13} /> Delen
+                <Share2 size={13} /> Rider delen
               </button>
             )}
             <a href={bandShareUrl} target="_blank" rel="noopener noreferrer"
