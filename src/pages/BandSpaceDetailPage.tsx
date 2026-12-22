@@ -1278,7 +1278,8 @@ export default function BandSpaceDetailPage() {
   async function shareRiders(e: React.MouseEvent) {
     e.stopPropagation();
     const url = riderSummary?.url;
-    if (!url || !band) return;
+    // Nog geen rider (of nog niet geladen)? Dan naar de Riders-pagina om er een te uploaden.
+    if (!url || !band || !(riderSummary?.types.length)) { setActiveView('riders'); return; }
     if (typeof navigator.share === 'function') {
       try { await navigator.share({ title: `${band.name} — riders`, text: `De riders van ${band.name}:`, url }); } catch { /* geannuleerd */ }
       return;
@@ -1481,9 +1482,18 @@ export default function BandSpaceDetailPage() {
             <span className="text-[11px] text-slate-500">{members.length} {members.length === 1 ? 'lid' : 'leden'}</span>
           </div>
           <div className="flex items-center gap-1">
-            <button onClick={() => setShowShareModal(true)} title="Delen" className="p-1.5 text-slate-500 hover:text-violet-400 hover:bg-violet-500/10 rounded-lg transition-colors">
-              <Share2 size={14} />
-            </button>
+            {isAdmin && (
+              <>
+                <button onClick={shareRiders} title="Rider delen met festivals" aria-label="Rider delen"
+                  className="p-1.5 text-slate-500 hover:text-orange-400 hover:bg-orange-500/10 rounded-lg transition-colors">
+                  <FileIcon size={14} />
+                </button>
+                <button onClick={() => setShowShareModal(true)} title="Leden uitnodigen" aria-label="Leden uitnodigen"
+                  className="p-1.5 text-slate-500 hover:text-violet-400 hover:bg-violet-500/10 rounded-lg transition-colors">
+                  <UserPlus size={14} />
+                </button>
+              </>
+            )}
             <button onClick={() => setShowMembers(v => !v)}
               className={`relative p-1.5 rounded-lg transition-colors ${showMembers ? 'text-violet-400 bg-violet-500/15' : 'text-slate-500 hover:text-white hover:bg-white/8'}`}>
               <Users size={14} />
@@ -1511,7 +1521,7 @@ export default function BandSpaceDetailPage() {
             <ChevronLeft size={18} />
           </button>
         )}
-        <span className="text-sm font-semibold text-white truncate flex-1">
+        <span className="text-sm font-semibold text-white truncate flex-1 min-w-0">
           {activeView === 'home' ? band.name
             : activeView === 'calendar' ? 'Kalender'
             : activeView === 'projects' ? 'Projecten'
@@ -1520,7 +1530,19 @@ export default function BandSpaceDetailPage() {
             : activeView === 'recordings' ? 'Opnames'
             : activeCh.label}
         </span>
-        <button onClick={() => setShowShareModal(true)} className="p-1.5 text-slate-400 hover:text-violet-400 transition-colors"><Share2 size={16} /></button>
+        {/* Twee duidelijke knoppen i.p.v. één deelicoon: wat deel je, met wie. */}
+        {isAdmin && (
+          <>
+            <button onClick={shareRiders} aria-label="Rider delen"
+              className="shrink-0 flex items-center gap-1 text-[11px] font-semibold text-orange-300 bg-orange-500/15 border border-orange-500/30 px-2 py-1.5 rounded-lg transition-colors active:scale-95">
+              <FileIcon size={12} /> Rider delen
+            </button>
+            <button onClick={() => setShowShareModal(true)} aria-label="Leden uitnodigen" title="Leden uitnodigen"
+              className="shrink-0 p-1.5 text-slate-400 hover:text-violet-400 transition-colors">
+              <UserPlus size={16} />
+            </button>
+          </>
+        )}
         <button onClick={() => setShowMobileSidebar(true)} className="p-1.5 text-slate-400 hover:text-white"><Menu size={18} /></button>
       </div>
 
@@ -3342,7 +3364,7 @@ export default function BandSpaceDetailPage() {
         <div className="fixed inset-0 z-[90] flex items-end sm:items-center justify-center sm:p-4 bg-black/70 backdrop-blur-sm" onClick={() => setShowShareModal(false)}>
           <div className="bg-[#1e1a30] border border-white/10 rounded-t-2xl sm:rounded-2xl p-6 w-full sm:max-w-sm shadow-2xl" onClick={e => e.stopPropagation()}>
             <div className="flex items-center justify-between mb-5">
-              <h2 className="text-base font-semibold text-white">Band delen</h2>
+              <h2 className="text-base font-semibold text-white">Leden uitnodigen</h2>
               <button onClick={() => setShowShareModal(false)} className="text-slate-400 hover:text-white p-1 rounded-lg hover:bg-white/8 transition-colors"><X size={16} /></button>
             </div>
 
